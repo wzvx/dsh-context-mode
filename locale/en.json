@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Context mode",
+    "description": "Keeps large tool output out of the agent's context: code-mode execution, a project-wide searchable index, in-context replacement pointers, and a bounded state block after compaction.",
+    "detail": "docs/DEVELOPMENT.md"
+  }
+}

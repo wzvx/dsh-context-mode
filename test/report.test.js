@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { resolveConfig } from '../lib/config.js';
+import { withStore } from '../lib/db.js';
+import { appendEvent } from '../lib/journal.js';
+import { resolveProject } from '../lib/project.js';
+import { NO_DATA, buildStats, byToolForSession } from '../lib/report.js';
+import { buildStatsTool } from '../lib/tools/stats.js';
+
+function harness() {
+  const dir = mkdtempSync(join(tmpdir(), 'ctx-mode-report-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'ctx-mode-reportdata-'));
+  const cfg = resolveConfig({ dataDir });
+  const project = resolveProject(dir, dataDir);
+  const ctx = { workingDirectory: { get: () => dir }, get: () => undefined };
+  const exec = { agent: { id: 'sess-report', session: {} }, signal: new AbortController().signal, callId: 'r1' };
+  return {
+    dir,
+    cfg,
+    project,
+    ctx,
+    exec,
+    seed: (fn) => withStore(project, fn),
+    cleanup: () => {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(dataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+test('the shared report equals ctx_stats output', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      appendEvent(store, {
+        sessionId: 'sess-report', worktree: h.project.worktree, agent: 'a', kind: 'index', tool: 'fl_bash',
+        key: 'log', ok: true, sandboxBytes: 100000, returnedBytes: 1000, turn: 1,
+      });
+      appendEvent(store, {
+        sessionId: 'sess-report', worktree: h.project.worktree, agent: 'a', kind: 'cmd', tool: 'bash',
+        key: 'echo', ok: true, sandboxBytes: 5000, returnedBytes: 5000, turn: 1,
+      });
+    });
+    const tool = buildStatsTool({ ctx: h.ctx, cfg: h.cfg });
+    const out = await tool.execute({}, h.exec);
+    const shared = await h.seed((store) => buildStats(store, 'sess-report', h.cfg));
+    assert.equal(shared.text, out.text);
+    assert.match(shared.text.split('\n')[0], /^ctx_stats: 94\.3% kept out all-time, 94\.3% this session\.$/);
+    assert.equal(shared.session.calls, 2);
+    assert.equal(shared.session.saved, 99000);
+    assert.equal(shared.project.produced, 105000);
+
+    assert.ok(shared.text.includes('| Scope | Calls | Produced | Returned | Saved | Reduction |'));
+    assert.ok(shared.text.includes('| session | 2 | 102.5 KB | 5.9 KB | 96.7 KB | 94.3% |'), shared.text);
+    assert.ok(shared.text.includes('| project | 2 | 102.5 KB | 5.9 KB | 96.7 KB | 94.3% |'));
+    assert.ok(shared.text.includes('| fl_bash | 1 | 97.7 KB | 1000 B | 96.7 KB | 99% |'));
+    assert.ok(shared.text.includes('| bash | 1 | 4.9 KB | 4.9 KB | 0 B | 0% |'));
+    assert.ok(shared.text.includes('| total | 2 | 102.5 KB | 5.9 KB | 96.7 KB | 94.3% |'));
+    assert.ok(shared.text.indexOf('| fl_bash |') < shared.text.indexOf('| bash |'));
+    assert.ok(shared.text.indexOf('| bash |') < shared.text.indexOf('| total |'));
+    assert.deepEqual(byToolForSession(shared.rows, 'sess-report').map((entry) => entry.tool), ['fl_bash', 'bash']);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('an untouched project reports no data', async () => {
+  const h = harness();
+  try {
+    const shared = await h.seed((store) => buildStats(store, 'sess-report', h.cfg));
+    assert.equal(shared.text, NO_DATA);
+    assert.equal(shared.session.pct, 0);
+    assert.equal(shared.session.calls, 0);
+  } finally {
+    h.cleanup();
+  }
+});

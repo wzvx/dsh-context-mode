@@ -1,0 +1,5 @@
+# Host rows for dsh-context-mode. Installed by the DSH Plugin Manager as a bundle.
+# Tunables may be added under config; every value has a clamped default in lib/config.js.
+- insert:
+    - id: context-mode
+      name: dsh-context-mode

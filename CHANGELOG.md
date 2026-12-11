@@ -1,0 +1,90 @@
+# Changelog
+
+All notable changes to `dsh-context-mode`. This package follows the version of
+its own contract, not upstream context-mode's.
+
+## Unreleased
+
+- The header chip is now a list, not a clipboard button: clicking opens a
+  floating panel with the largest journaled calls (tool, produced → returned,
+  reduction). Copying a `ctx_stats` hint into the composer spent context, which
+  defeated the point of the chip.
+- The call list is one row per tool (repeated `grep`/`run_code` calls are
+  summed), and the header states the total as `produced → returned` with the
+  reduction rate in the Host accent colour, sitting in the same grid column as
+  the per-row percentages.
+- Chip copy follows the Host language: the dictionary is registered through
+  `ctx.locale.bind`/`ctx.locale.register` inside `ctx.effect`, and a test
+  renders the chip under an English Host to prove no Chinese literal is left.
+- Session lookup on the stats route accepts both `session-<uuid>` and the bare
+  uuid. A chip could stay at `ctx —` forever when the two surfaces disagreed
+  about the id shape; a miss is now logged once and surfaced in the panel.
+- The route is registered on whichever Web host the composition provides
+  (`webServer` or `fetch`), and says so in the log instead of failing silently.
+
+## 0.2.0 — 2026-12-11
+
+Five gaps found by auditing context-mode v2 against this implementation, plus
+the request-time and storage hardening below. Every patch keeps the same reply
+budgets, so existing golden outputs are unchanged.
+
+### Security
+
+- **SSRF guard for `ctx_index({url})`** (`lib/fetch-guard.js`). The URL's own host
+  is resolved in-process and every address is rejected when private, loopback,
+  link-local, CGNAT, benchmark or reserved — IPv4, IPv6, and the IPv4 carried
+  inside NAT64 (`64:ff9b::/96`) and 6to4 (`2002::/16`). Redirects are followed
+  hop by hop (5 max) and re-checked, and the socket is pinned to the address
+  that was checked, so DNS cannot rebind between check and connect. A Fake-IP
+  DNS (Mihomo/Clash) is detected once per process and exempted for
+  DNS-resolved names only. Fetches no longer use the global `fetch`.
+
+### Reliability
+
+- **Corrupt database self-heal** (`lib/db.js`). A database that fails to open as
+  SQLite is renamed to `context.db.corrupt-<stamp>` (kept for post-mortem) and
+  rebuilt, instead of failing the plugin with "delete the file". A stale schema
+  still reports an error on purpose: an upgrade must not silently wipe history.
+- **Journal spool** (`lib/journal.js`). A row whose insert fails (busy or
+  momentarily broken database) is appended to `<project>/pending/events.jsonl`
+  and replayed on the next store open. A claim left behind by a killed process
+  is recovered after 30 s. `appendEvent` now fails open instead of throwing.
+
+### Ranking
+
+- **MMR for state blocks and recall** (`lib/state.js`). Selection scores with
+  `0.7 × relevance − 0.3 × similarity` (Jaccard over word sets, CJK as character
+  bigrams), so a bounded budget spends its bytes on new facts rather than
+  repeated phrasings of one.
+
+### Hardening
+
+- **Preload-hardened child env** (`lib/env.js`, `lib/exec.js`). `NODE_OPTIONS`,
+  any `NODE_*_OPTIONS`, `BUN_OPTIONS`, `DENO_OPTIONS` and `NODE_V8_COVERAGE` are
+  neutralized on the subprocess path and on the shell path (DSH's own child env
+  only removes credential-shaped names and `DSH_*`).
+- **Own instruction/skill files stay whole** (`lib/own-file.js`, new
+  `ownFileExempt` config, default on). `SKILL.md`, `AGENTS.md`, `CLAUDE.md` and
+  anything under `<DSH_HOME>/skills` is exempt from the read gate.
+
+### Docs and tests
+
+- `docs/UPSTREAM-V2.md` / `docs/UPSTREAM-V2.zh.md`: item-by-item alignment with
+  context-mode v2, provenance of each patch, and a bump checklist.
+- README rewritten for users: seven numbered sections, only what you see and
+  what you do. Configuration, data layout, live-session results, design rules
+  and the shell-parsing rationale moved out.
+- `docs/DEVELOPMENT.md`: a single English maintainer handoff (status,
+  architecture map, tool contracts, configuration and budgets, design pitfalls,
+  decisions not to port, evidence, next steps, opening checklist). The useful
+  parts of the removed README sections and of `docs/DETAIL.md` /
+  `docs/DETAIL.zh.md` are folded into those sections; both DETAIL files are
+  deleted.
+- `CHANGELOG.md` added; `package.json` version 0.1.0 → 0.2.0.
+- Tests: 72 → 87 (SSRF 10, env 3, shell env 2, own-file 3, MMR 2, heal 2, spool 3).
+
+## 0.1.0 — initial
+
+Seven `ctx_*` tools, a read gate, post-result replace, a per-project FTS5 index,
+journal-based compaction state and recall, the header savings chip, and zh/en
+locale, on `node:sqlite` with no runtime dependencies.

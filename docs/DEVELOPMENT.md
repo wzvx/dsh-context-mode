@@ -1,0 +1,133 @@
+# dsh-context-mode — development handoff
+
+> Project memory for the next development session. Update it when you ship or when you switch
+> topics; start every new session by reading this file, then `CHANGELOG.md` and `git log --oneline -10`.
+> Last updated: 2026-12-11 (after 0.2.0). Written in English on purpose: it is read by agents first.
+
+## 1. Status
+
+| Item | Value |
+|---|---|
+| Repo path | `C:\\Users\\Administrator\\Documents\\dsh-context-mode\\dsh-context-mode` |
+| Version | `0.2.0` (`package.json`) |
+| Git / remote | **not initialised yet** (`git status` reports no repository); create the repo before shipping |
+| npm | `"private": true`, not published |
+| Tests | `node --test` → **87 passed / 0 failed** across 18 files |
+| Runtime | Node **≥24.15** (`node:sqlite` with FTS5, trigram and fts5vocab) |
+| Runtime dependencies | none |
+| License | Elastic License 2.0 (derivative work, see `NOTICE`) |
+| Upstream reference | `../context-mode` — a local clone of mksglu/context-mode v2.2.x, used for comparison only; **never edit it** |
+| Companion doc | `docs/UPSTREAM-V2.md` — item-by-item parity with upstream v2 and the bump checklist |
+
+## 2. Architecture map
+
+| Area | Files | Responsibility |
+|---|---|---|
+| Entry | `index.js` | Registers the seven `ctx_*` tools, one system-prompt section, the `/api/dsh-context-mode/stats` route, and six event hooks |
+| Client | `client.js`, `locale/{en,zh}.json` | Session-header savings chip; i18n strings |
+| Bundle patch | `cordis.patch.yml` | Inserts the plugin as the `context-mode` row of a profile |
+| Storage | `lib/db.js`, `lib/schema.js`, `lib/store.js` | Open/close, WAL + busy timeout, schema version, corrupt-DB quarantine and rebuild, source/chunk CRUD, retention sweep, short source handles (`s8`) |
+| Events | `lib/journal.js` | Event rows, durable spool, `canonicalKey` for command dedup |
+| Retrieval | `lib/fts.js`, `lib/search.js`, `lib/select.js`, `lib/snippet.js`, `lib/units.js`, `lib/chunk.js`, `lib/html.js` | FTS5 (porter + trigram), RRF fusion, whole-chunk selection, snippet budgets, chunking, HTML→text |
+| Context state | `lib/state.js` | Post-compaction state block and prompt recall: weights, decay, per-section quota, MMR dedupe |
+| Guards | `lib/fetch-guard.js`, `lib/env.js`, `lib/own-file.js` | SSRF-safe fetching, preload-env neutralisation, "own instruction file" detection |
+| Hooks | `lib/hooks/policy.js`, `replace.js`, `journal.js`, `compact.js` | `tools/pre-execute`, `tools/post-execute`, `tools/result` + `agent/inbox/claimed`, `session/event` + `agent/created` |
+| Tools | `lib/tools/*` | One builder per tool plus `registry.js` and shared helpers |
+| Plumbing | `lib/config.js`, `lib/project.js`, `lib/route.js`, `lib/report.js`, `lib/prompt.js`, `lib/log.js`, `lib/util.js` | Config normalisation, project identity, stats route, stats table, prompt text, logging, helpers |
+| Tests | `test/*` | 18 files, 87 cases, including byte-level golden assertions |
+
+Data layout (all local, per project):
+
+```text
+<DSH_HOME>/context-mode/projects/<hash>/context.db            # SQLite, WAL mode
+<DSH_HOME>/context-mode/projects/<hash>/pending/events.jsonl  # spool for rows that could not be written
+```
+
+`<DSH_HOME>` is resolved the way DSH resolves it (`DSH_HOME` env first, then `~/.dsh`). `<hash>` is the first 16 hex characters of `sha256(realpath(gitCommonDir))`, so every worktree of one repository shares a database and different repositories never mix.
+
+Every tool call opens the store, works, and closes it. There is deliberately **no long-lived connection or cache**: it keeps concurrent sessions/processes from fighting over a handle, and it gives the spool a natural replay point.
+
+## 3. Tools and their contract
+
+| Tool | What it does | Constraints that matter |
+|---|---|---|
+| `ctx_execute` | Runs a script/file in the project directory; returns a bounded reply, indexes the rest | Languages `shell`, `javascript`, `typescript`, `python`, `powershell`; `file` exposes the path as `CTX_FILE`; timeouts 120 s default / 600 s max; output over 16 KiB is indexed and returned as matching chunks + pointer |
+| `ctx_batch` | Runs several commands, indexes each output, answers several queries in one call | Same shell/limits as `ctx_execute` |
+| `ctx_index` | Stores a path, folder, raw text or URL in the project index | URL mode is SSRF-guarded (public http(s) only, 20 s timeout, 2 MiB cap); folder mode skips dependency/cache folders |
+| `ctx_search` | Relevance search, source card, ordered read by byte cursor | 5 hits per query, 20-row timeline pages, snippets capped at 800 B (2048 B for fenced code) |
+| `ctx_resume` | Returns the post-compaction state block, or one whole row by `seq` | Block is bounded by `stateBudget` (2048 B) |
+| `ctx_stats` | Produced / returned / saved bytes per scope and per tool | Read-only; also feeds the header chip |
+| `ctx_purge` | Deletes one scope (session / worktree / project) | Requires `confirm: true`; irreversible |
+
+## 4. Configuration and budgets
+
+Every field is optional; `lib/config.js` normalises and clamps them, so an invalid value can never widen a limit. Put overrides under the `context-mode` row of the profile's `cordis.patch.yml`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `dataDir` | `<DSH_HOME>/context-mode` | Root for per-project databases and the spool |
+| `outputCap` / `execPreviewBytes` | 16384 / 4096 | One reply cap; `ctx_execute` preview when the whole output does not fit |
+| `execTimeoutMs` / `maxExecTimeoutMs` | 120000 / 600000 | Per-call execution budget |
+| `denyLargeRead` / `readDenyBytes` | true / 16384 | The unranged-read gate and its threshold |
+| `ownFileExempt` | true | Exempt instruction/skill files from the read gate |
+| `replace` / `replaceTriggerBytes` | true / 4096 | The post-result index-and-replace pass |
+| `replaceReturnBytes` / `replaceChunkBytes` | 1024 / 256 | Replacement byte budget and per-chunk cap |
+| `replaceMaxIndexBytes` | 8388608 | Above this, leave a result untouched instead of indexing it |
+| `maxChunkBytes` | 4096 | Search-index chunk cap |
+| `searchReplyHits` / `searchPageSize` | 5 / 20 | Hits per query / timeline page size |
+| `snippetMaxBytes` / `snippetCodeMaxBytes` | 800 / 2048 | Snippet caps |
+| `stateBudget` / `recallBudget` | 2048 / 2048 | Post-compaction block and recall budgets |
+| `autoStateAfterCompaction` / `autoRecall` / `resumeHint` | true | Compaction continuity, prompt recall, resume hint |
+| `retentionDays` / `sizeCapBytes` | 30 / 500 MiB | Lazy sweep on open |
+| `exemptTools` | control-flow list | Extra tool names the replace pass never touches (`skill`, `todo_write`, `ask_user_question`, `present`, `job_*`, …); `ctx_*` is always exempt |
+
+These numbers are one self-consistent set: changing any of them changes golden outputs in `test/`.
+
+## 5. Key designs and pitfalls
+
+- **Fail open everywhere.** Hooks are `try/catch → next()`; storage failures return a readable line instead of throwing; `appendEvent` spools and returns 0. Never let "the plugin is degraded" become "the tool does not work".
+- **One open per call.** Do not add a connection cache; it creates lock contention across sessions and breaks the "replay the spool on open" behaviour.
+- **Budgets are a contract.** `outputCap`, `replaceTriggerBytes`/`replaceReturnBytes`/`replaceChunkBytes`, `stateBudget`/`recallBudget` are asserted byte-for-byte in tests. Change one, run the suite, and expect to update goldens on purpose.
+- **The replacement format is external.** A reduced reply always ends with `Cut, <N> B: ctx_search({...})` and uses the short handle (`s8`/`so`). Control-flow tools and all `ctx_*` are never replaced.
+- **The read gate is deliberately narrow.** Only an unranged `read` of a text file over the threshold is refused; ranged reads, media, own instruction files and any storage problem pass. Shell commands are never blocked before they run — they run, then the result is replaced. Do not "strengthen" this without reading the next section.
+- **Own-file detection** is basename ∈ {`SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `dsh.md`} or a path under `<DSH_HOME>/skills/**`; `<DSH_HOME>` comes from the parent of `cfg.dataDir`, no extra injection.
+- **MMR must not change ordering when nothing is similar.** `0.7 × relevance − 0.3 × similarity` (Jaccard over word sets, CJK as character bigrams); with zero similarity the order has to match the previous implementation exactly, with `seq` as the tie-break.
+- **Spool semantics.** Rows reach the spool only when the write fails; claims are taken by `rename`, a claim older than 30 s is considered dead and recovered, and rows that still fail stay in the file for the next attempt. Do not make every write spool-first.
+- **DB self-heal covers corruption only.** `SQLITE_CORRUPT`/`SQLITE_NOTADB` (or a matching message) gets the file renamed to `context.db.corrupt-<stamp>` and rebuilt. A **stale schema still errors** — an upgrade must not silently wipe history. This is a deliberate divergence from upstream.
+- **Never go back to global `fetch` for `ctx_index(url)`.** Pinning the socket to the checked address (custom `lookup`) is what stops DNS rebinding; redirects must be re-validated hop by hop; a Fake-IP resolver (Clash/Mihomo) is exempted for DNS names only, never for IP literals.
+- **Env hardening covers both paths.** The subprocess path scrubs after merging the env (`exec.js`); the shell path passes the same neutralised map through `shell.request.env`. DSH itself only strips `KEY|PASSWORD|SECRET|TOKEN` and `DSH_*`, so preload variables would otherwise reach every runtime the shell starts.
+- **Windows specifics.** Script languages run from a temp file (`--file` / `-File`), never `-Command`; the PowerShell family is one branch; processes are owned by DSH's `subprocess`/`shell` services — do not spawn your own.
+- **Client lifecycle.** `client.js` registers the header chip through `ctx.slots.inject` and strings through `ctx.locale.register`; the stats route must stay inside `ctx.effect` so it is disposed on unload. The chip opens a fixed-position panel (no clipboard, no navigation) listing journaled bytes per tool. Head and rows share one CSS grid (`minmax(0,1fr) auto 50px`) so every percentage lands in one column; the accent is `--dsh-accent` → `--dsh-accent-color` → `#4D6BFE`. All copy goes through `ctx.locale.bind`, so a Host language switch re-renders the panel.
+- **Session id shape.** Agent-side hooks journal `session-<uuid>`; some Web surfaces only know the bare uuid. `sessionIdCandidates()` in `lib/route.js` tries both, so a lookup never silently misses. A miss is logged once per id ("no journaled rows for session ..."), and the chip shows the failure reason instead of an empty label.
+
+### Decisions not to port
+
+These are choices, not gaps. Reopening one is a product decision, so start from the reason.
+
+- **Shell-command parsing (upstream ~1,700 lines).** Four reasons: (1) it buys no context savings — replace already keeps the output out, so a pre-run deny only saves CPU/IO; (2) DSH's shell surface (`fl_bash`, and `pwsh` in ConstrainedLanguage or FullLanguage) is harder to parse than POSIX Bash, so the same parser would be less accurate at the same cost; (3) a wrong deny is irreversible while a wrong replace is not — the text stays in the index; (4) `read` has a known target, a known size and a documented alternative, a shell command has none of those. **Reopen when** `ctx_stats` shows `fl_bash`/`pwsh` above ~40% of produced bytes across sessions (24.5% when this was written) or a single call's P95 above 100 KB — and then only for the single-command shape (`cat`/`head`/`tail`/`Get-Content` + one literal path, no pipes), behind a `denyShellDump` switch that defaults to off.
+- **`ctx_doctor` / `ctx_upgrade`**: install, upgrade and health belong to the DSH plugin manager.
+- **Multi-URL fetch with concurrency and TTL cache**: upstream dropped it in v2; a single URL through `ctx_index` matches v2 exactly.
+- **Host adapters, user deny/ask rules, subagent toolset resolution, memory-file merging, background executions**: host concerns, and DSH has no memory-file convention.
+
+### Evidence it works
+
+Measured on a live DSH session (2026-12-10/11) with this build: 2.7 MB of tool output produced, 197 KB returned (92.9% kept out); a 19,595 B unranged `read` refused with the exact alternative; a 13,893 B `fl_bash` result replaced by a 966 B pointer while staying retrievable; `ctx_index` → `ctx_search` → `ctx_purge` round-tripped; compaction injection and the header chip both observed live.
+
+## 6. Limits and next steps
+
+- [ ] `git init` plus a remote — required before any release or handoff.
+- [ ] Publish to npm (currently `private: true`); installs are from a local path.
+- [ ] No screenshot in the README (only `icon.svg`); add a real header-chip image when one exists — never reuse an outdated one.
+- [ ] The only UI is the savings chip; a stats page is an optional enhancement (the data is already in `ctx_stats`).
+- [ ] Two DSH internals are relied on and must be re-checked after a DSH upgrade: `scrubbedParentEnv` (child env base) and the `shell` service passing `request.env` through.
+- [ ] Upstream v2 major bump: walk the checklist at the end of `docs/UPSTREAM-V2.md`.
+- [ ] Keep documentation to `docs/DEVELOPMENT.md` + `docs/UPSTREAM-V2.{md,zh.md}` + `CHANGELOG.md`; `docs/DETAIL.md` was merged here and deleted, do not recreate it.
+
+## 7. Opening checklist for a new session
+
+1. Read this file, then the last two `CHANGELOG.md` entries (currently only 0.2.0).
+2. Run `node --test` and confirm 87 passed; a different number means local edits are pending.
+3. Check the version in `package.json` and whether the plugin is installed in the profile (a reload may be needed).
+4. Decide which area the task belongs to — hooks (policy/replace/journal/compact), storage (db/store/journal), retrieval (fts/search/select/state), tools, client/UI, or docs — and read the matching module before editing.
+5. Read the relevant bullets in section 5 first; run the full suite after the change and update sections 1 and 6.
+6. Behaviour changes get a `CHANGELOG.md` entry and a version bump; documentation-only changes just update the date at the top.

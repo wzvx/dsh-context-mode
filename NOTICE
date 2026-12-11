@@ -1,0 +1,30 @@
+dsh-context-mode
+===============
+
+This package is a derivative work of context-mode
+(https://github.com/mksglu/context-mode), Copyright 2026 Mert Koseoglu,
+licensed under the Elastic License 2.0.
+
+What was reused: the design and algorithms of the context-window saver
+(out-of-context sandbox execution, chunked FTS5 indexing, BM25 + reciprocal
+rank fusion retrieval, whole-chunk selection for oversized tool results,
+journal-based post-compaction state selection, and the corresponding byte
+budget formulas and reply formats).
+
+What was rewritten: every host integration. The original project supports
+Claude Code, Codex, Gemini CLI, Qwen Code, Pi, OMP, OpenCode, Copilot CLI,
+Kiro, VS Code and ZCode through MCP servers and per-host hook scripts. This
+package contains no such adapter code; it is a native DeepSeek Harness Host
+plugin that uses `ctx.tools.register`, the `tools/*` events, the system prompt
+service and the compaction session events. Storage uses Node's built-in
+`node:sqlite` with the FTS5 tokenizers.
+
+The porting work also drops the original installer/doctor/upgrade tooling,
+which the DSH Plugin Manager replaces.
+
+The item-by-item alignment with context-mode 2.x — what is mirrored, what is
+deliberately not ported and why, and where each patch came from — is kept in
+`docs/UPSTREAM-V2.md` (Chinese: `docs/UPSTREAM-V2.zh.md`), with the change log
+in `CHANGELOG.md`.
+
+Modification date: 2026-12-10.

@@ -1,0 +1,62 @@
+{
+  "name": "dsh-context-mode",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Keeps large tool output out of the DeepSeek Harness context window: code-mode execution, a per-project FTS5 index, searchable pointers, and post-compaction state blocks.",
+  "type": "module",
+  "main": "index.js",
+  "license": "Elastic-2.0",
+  "author": "dsh-context-mode contributors",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wzvx/dsh-context-mode.git"
+  },
+  "homepage": "https://github.com/wzvx/dsh-context-mode#readme",
+  "bugs": {
+    "url": "https://github.com/wzvx/dsh-context-mode/issues"
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "context-window",
+    "fts5",
+    "code-mode"
+  ],
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs/",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "icon": "./icon.svg",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
