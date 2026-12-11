@@ -12,10 +12,12 @@ its own contract, not upstream context-mode's.
 - `ctx_stats` prints `Batching: N calls covered M commands (≈M-N round trips
   saved)` once a batch covers two or more commands. This is the measurement
   behind the batching guidance, not a claim about behaviour.
-- The prompt now names `ctx_batch` and states the trade-off: known commands go
-  together in one call, while steps whose result decides the next command stay
-  separate. `test/prompt.test.js` pins both halves plus a 1600 B ceiling, so the
-  static section cannot grow quietly.
+- The merge paragraph now names `ctx_execute` first ("write one script instead of
+  many shell calls") and keeps `ctx_batch` for raw output that must stay separate
+  and searchable, after an 8-run A/B showed `ctx_batch` was never called while the
+  script-first behaviour did follow the paragraph (see docs/DEVELOPMENT.md).
+  `test/prompt.test.js` pins both halves plus a 1600 B ceiling, so the static
+  section cannot grow quietly.
 - NOTICE records that the agent-facing guidance adapts upstream
   `src/prompt/instructions.md`.
 - The header chip is now a list, not a clipboard button: clicking opens a

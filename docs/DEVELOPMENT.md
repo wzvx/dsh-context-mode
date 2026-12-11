@@ -114,6 +114,8 @@ These are choices, not gaps. Reopening one is a product decision, so start from 
 
 Measured on a live DSH session (2026-12-10/11) with this build: 2.7 MB of tool output produced, 197 KB returned (92.9% kept out); a 19,595 B unranged `read` refused with the exact alternative; a 13,893 B `fl_bash` result replaced by a 966 B pointer while staying retrievable; `ctx_index` → `ctx_search` → `ctx_purge` round-tripped; compaction injection and the header chip both observed live.
 
+**A/B on the merge paragraph (2026-12-11).** Eight subagent runs, two task classes (aggregate: count files and asserts; extract: pull specifics out of two large `git log` results), two runs per arm, `batchingGuidance` the only variable. Verdict: `ctx_batch` was called **0 times in 8 runs** — the earlier paragraph named a tool agents never reach for. In the extract class the guidance did shift behaviour, but toward `ctx_execute`: 5 / 5 script calls with 1 / 6 shell calls and 4.1 / 2.1 KB produced, against 0 / 1 script calls with 13 / 7 shell calls and 144.9 / 5.3 KB without it. So the paragraph was rewritten to name `ctx_execute` first and keep `ctx_batch` for its real case (raw output that must stay separate and searchable). Caveat recorded honestly: n = 2 per cell, within-arm spread (3–9 shell calls in the aggregate class) often exceeds the between-arm difference, so treat this as direction, not proof.
+
 ## 6. Limits and next steps
 
 - [ ] `git init` plus a remote — required before any release or handoff.
