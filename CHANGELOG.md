@@ -5,6 +5,13 @@ its own contract, not upstream context-mode's.
 
 ## Unreleased
 
+- Schema **v2**: `events.batch_size` records how many commands one `ctx_batch`
+  call merged. Existing v1 databases are migrated in place with `ALTER TABLE`
+  (rows preserved); a database newer than the plugin still errors instead of
+  being wiped.
+- `ctx_stats` prints `Batching: N calls covered M commands (≈M-N round trips
+  saved)` once a batch covers two or more commands. This is the measurement
+  behind the batching guidance, not a claim about behaviour.
 - The prompt now names `ctx_batch` and states the trade-off: known commands go
   together in one call, while steps whose result decides the next command stay
   separate. `test/prompt.test.js` pins both halves plus a 1600 B ceiling, so the

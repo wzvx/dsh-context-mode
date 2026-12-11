@@ -9,6 +9,8 @@ import { buildExecuteTool } from '../lib/tools/execute.js';
 import { buildBatchTool } from '../lib/tools/batch.js';
 import { buildSearchTool } from '../lib/tools/search.js';
 import { byteLen } from '../lib/util.js';
+import { withStore } from '../lib/db.js';
+import { resolveProject } from '../lib/project.js';
 
 /** A subprocess service over node:child_process, enough for the exec tests. */
 function fakeSubprocess() {
@@ -168,6 +170,16 @@ test('ctx_batch answers several queries over combined output', async () => {
     assert.ok(out.text.includes('alpha one'));
     assert.ok(out.text.includes('## beta'));
     assert.ok(out.text.includes('ctx_search({'));
+
+    const project = resolveProject(h.dir, h.cfg.dataDir);
+    let row = null;
+    await withStore(project, (store) => {
+      row = store.raw
+        .prepare("SELECT tool, batch_size FROM events WHERE tool = 'ctx_batch' ORDER BY seq DESC LIMIT 1")
+        .get();
+    });
+    assert.equal(row?.tool, 'ctx_batch', 'the call is journaled');
+    assert.equal(Number(row?.batch_size), 2, 'the journal records how many commands it merged');
   } finally {
     h.cleanup();
   }

@@ -31,6 +31,56 @@ function harness() {
   };
 }
 
+test('the report counts merged commands and the round trips they saved', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      const row = (extra) => appendEvent(store, {
+        sessionId: 'sess-batch', worktree: h.project.worktree, agent: 'a', kind: 'cmd',
+        tool: 'ctx_batch', ok: true, sandboxBytes: 2048, returnedBytes: 256, turn: 1, ...extra,
+      });
+      row({ batchSize: 3 });
+      row({ batchSize: 2 });
+      row({ batchSize: 1 }); // a one-command batch saves nothing, so it is not counted
+      appendEvent(store, {
+        sessionId: 'sess-batch', worktree: h.project.worktree, agent: 'a', kind: 'cmd',
+        tool: 'fl_bash', ok: true, sandboxBytes: 4096, returnedBytes: 4096, turn: 1,
+      });
+    });
+    let result = null;
+    await h.seed((store) => {
+      result = buildStats(store, 'sess-batch', h.cfg);
+    });
+    assert.equal(result.batching.calls, 2, 'only multi-command batches count');
+    assert.equal(result.batching.commands, 5, 'their command counts are summed');
+    assert.equal(result.batching.roundTripsSaved, 3, 'commands minus calls');
+    assert.match(result.text, /Batching: 2 ctx_batch calls covered 5 commands \(≈3 round trips saved\)\./);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('the report omits the batching line when nothing was merged', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      appendEvent(store, {
+        sessionId: 'sess-one', worktree: h.project.worktree, agent: 'a', kind: 'cmd',
+        tool: 'fl_bash', ok: true, sandboxBytes: 100, returnedBytes: 100, turn: 1,
+      });
+    });
+    let result = null;
+    await h.seed((store) => {
+      result = buildStats(store, 'sess-one', h.cfg);
+    });
+    assert.equal(result.batching.calls, 0);
+    assert.doesNotMatch(result.text, /Batching:/);
+    assert.match(result.text, /tokens kept out this session/);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('the shared report equals ctx_stats output', async () => {
   const h = harness();
   try {

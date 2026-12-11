@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openStore, withStore, probeStorage } from '../lib/db.js';
+import { SCHEMA_VERSION } from '../lib/schema.js';
 import { insertSource, sourceText, pickSource, parseSourceHandle, sourceHandle, deleteSources, purgeProject, sweepRetention } from '../lib/store.js';
 import { chunkText } from '../lib/chunk.js';
 
@@ -34,12 +36,53 @@ test('storage probe reports FTS5 support', async () => {
   assert.equal(probe.ok, true, probe.reason);
 });
 
+test('a v1 database is migrated in place and keeps its rows', async () => {
+  const { project, cleanup } = tempProject();
+  try {
+    // Build a v1-shaped events table by hand: this is what ships in 0.1/0.2.
+    const legacy = new DatabaseSync(project.dbPath);
+    legacy.exec(`CREATE TABLE events (
+      seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id     TEXT NOT NULL,
+      worktree       TEXT NOT NULL,
+      agent          TEXT NOT NULL,
+      kind           TEXT NOT NULL CHECK (kind IN ('prompt','edit','cmd','toolerr','index','cost','decision')),
+      tool           TEXT, key TEXT, path TEXT, ok INTEGER, exit_code INTEGER, bytes INTEGER,
+      body           TEXT, turn INTEGER NOT NULL DEFAULT 0,
+      sandbox_bytes  INTEGER NOT NULL DEFAULT 0,
+      returned_bytes INTEGER NOT NULL DEFAULT 0,
+      created_at     INTEGER NOT NULL, accessed_at INTEGER NOT NULL, call_id TEXT
+    )`);
+    legacy.prepare(
+      'INSERT INTO events(session_id, worktree, agent, kind, tool, bytes, sandbox_bytes, returned_bytes, created_at, accessed_at) '
+      + "VALUES ('sess-v1', '/p', 'a', 'cmd', 'fl_bash', 10, 100, 10, 1, 1)",
+    ).run();
+    legacy.exec('PRAGMA user_version = 1');
+    legacy.close();
+
+    const store = await openStore(project);
+    try {
+      assert.equal(Number(store.raw.prepare('PRAGMA user_version').get().user_version), SCHEMA_VERSION);
+      const columns = store.raw.prepare("SELECT name FROM pragma_table_info('events')").all().map((row) => row.name);
+      assert.ok(columns.includes('batch_size'), 'the new column was added');
+      const row = store.raw.prepare("SELECT tool, sandbox_bytes, batch_size FROM events WHERE session_id = 'sess-v1'").get();
+      assert.equal(row.tool, 'fl_bash', 'old rows survive the migration');
+      assert.equal(Number(row.sandbox_bytes), 100);
+      assert.equal(Number(row.batch_size), 0, 'old rows default to zero batches');
+    } finally {
+      store.close();
+    }
+  } finally {
+    cleanup();
+  }
+});
+
 test('openStore creates the schema and WAL mode', async () => {
   const { project, cleanup } = tempProject();
   try {
     const store = await openStore(project);
     try {
-      assert.equal(Number(store.raw.prepare('PRAGMA user_version').get().user_version), 1);
+      assert.equal(Number(store.raw.prepare('PRAGMA user_version').get().user_version), SCHEMA_VERSION);
       assert.equal(String(store.raw.prepare('PRAGMA journal_mode').get().journal_mode).toLowerCase(), 'wal');
       store.setMeta('k', 'v');
       assert.equal(store.getMeta('k'), 'v');

@@ -26,7 +26,7 @@
 | Entry | `index.js` | Registers the seven `ctx_*` tools, one system-prompt section, the `/api/dsh-context-mode/stats` route, and six event hooks |
 | Client | `client.js`, `locale/{en,zh}.json` | Session-header savings chip; i18n strings |
 | Bundle patch | `cordis.patch.yml` | Inserts the plugin as the `context-mode` row of a profile |
-| Storage | `lib/db.js`, `lib/schema.js`, `lib/store.js` | Open/close, WAL + busy timeout, schema version, corrupt-DB quarantine and rebuild, source/chunk CRUD, retention sweep, short source handles (`s8`) |
+| Storage | `lib/db.js`, `lib/schema.js`, `lib/store.js` | Open/close, WAL + busy timeout, schema version (v2 adds `events.batch_size`, migrated with `ALTER TABLE` — never rebuilt), corrupt-DB quarantine and rebuild, source/chunk CRUD, retention sweep, short source handles (`s8`) |
 | Events | `lib/journal.js` | Event rows, durable spool, `canonicalKey` for command dedup |
 | Retrieval | `lib/fts.js`, `lib/search.js`, `lib/select.js`, `lib/snippet.js`, `lib/units.js`, `lib/chunk.js`, `lib/html.js` | FTS5 (porter + trigram), RRF fusion, whole-chunk selection, snippet budgets, chunking, HTML→text |
 | Context state | `lib/state.js` | Post-compaction state block and prompt recall: weights, decay, per-section quota, MMR dedupe |
@@ -56,7 +56,7 @@ Every tool call opens the store, works, and closes it. There is deliberately **n
 | `ctx_index` | Stores a path, folder, raw text or URL in the project index | URL mode is SSRF-guarded (public http(s) only, 20 s timeout, 2 MiB cap); folder mode skips dependency/cache folders |
 | `ctx_search` | Relevance search, source card, ordered read by byte cursor | 5 hits per query, 20-row timeline pages, snippets capped at 800 B (2048 B for fenced code) |
 | `ctx_resume` | Returns the post-compaction state block, or one whole row by `seq` | Block is bounded by `stateBudget` (2048 B) |
-| `ctx_stats` | Produced / returned / saved bytes per scope and per tool | Read-only; also feeds the header chip |
+| `ctx_stats` | Produced / returned / saved bytes per scope and per tool, plus a `Batching:` line (calls × commands × round trips saved) | Read-only; also feeds the header chip |
 | `ctx_purge` | Deletes one scope (session / worktree / project) | Requires `confirm: true`; irreversible |
 
 ## 4. Configuration and budgets
@@ -93,6 +93,7 @@ These numbers are one self-consistent set: changing any of them changes golden o
 - **Own-file detection** is basename ∈ {`SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `dsh.md`} or a path under `<DSH_HOME>/skills/**`; `<DSH_HOME>` comes from the parent of `cfg.dataDir`, no extra injection.
 - **MMR must not change ordering when nothing is similar.** `0.7 × relevance − 0.3 × similarity` (Jaccard over word sets, CJK as character bigrams); with zero similarity the order has to match the previous implementation exactly, with `seq` as the tie-break.
 - **Spool semantics.** Rows reach the spool only when the write fails; claims are taken by `rename`, a claim older than 30 s is considered dead and recovered, and rows that still fail stay in the file for the next attempt. Do not make every write spool-first.
+- **Batching is measured, not assumed.** `ctx_batch` journals `batch_size`; `ctx_stats` prints `Batching: N calls covered M commands (≈M-N round trips saved)` only when a batch covered two or more commands. A one-command batch saves nothing and is excluded, so the number cannot be inflated by habit.
 - **DB self-heal covers corruption only.** `SQLITE_CORRUPT`/`SQLITE_NOTADB` (or a matching message) gets the file renamed to `context.db.corrupt-<stamp>` and rebuilt. A **stale schema still errors** — an upgrade must not silently wipe history. This is a deliberate divergence from upstream.
 - **Never go back to global `fetch` for `ctx_index(url)`.** Pinning the socket to the checked address (custom `lookup`) is what stops DNS rebinding; redirects must be re-validated hop by hop; a Fake-IP resolver (Clash/Mihomo) is exempted for DNS names only, never for IP literals.
 - **Env hardening covers both paths.** The subprocess path scrubs after merging the env (`exec.js`); the shell path passes the same neutralised map through `shell.request.env`. DSH itself only strips `KEY|PASSWORD|SECRET|TOKEN` and `DSH_*`, so preload variables would otherwise reach every runtime the shell starts.
