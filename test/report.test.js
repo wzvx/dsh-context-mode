@@ -75,6 +75,13 @@ test('the report omits the batching line when nothing was merged', async () => {
     });
     assert.equal(result.batching.calls, 0);
     assert.doesNotMatch(result.text, /Batching:/);
+    assert.match(result.text, /Prompt: batching guidance on\./, 'the report states which A/B arm is live');
+    const offCfg = { ...h.cfg, batchingGuidance: false };
+    let offText = '';
+    await h.seed((store) => {
+      offText = buildStats(store, 'sess-one', offCfg).text;
+    });
+    assert.match(offText, /Prompt: batching guidance off\./);
     assert.match(result.text, /tokens kept out this session/);
   } finally {
     h.cleanup();
