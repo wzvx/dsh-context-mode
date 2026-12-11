@@ -20,7 +20,7 @@ import { buildReplaceHook } from './lib/hooks/replace.js';
 import { buildJournalHooks } from './lib/hooks/journal.js';
 import { buildCompactionHooks } from './lib/hooks/compact.js';
 import { buildStatsRoute } from './lib/route.js';
-import { INSTRUCTIONS } from './lib/prompt.js';
+import { instructions } from './lib/prompt.js';
 
 /** The Cordis row name; keep it stable — the patch inserts this id. */
 export const name = 'context-mode';
@@ -69,7 +69,11 @@ export function apply(ctx, config = {}) {
     /* keep the fallback order */
   }
   try {
-    ctx.systemPrompt.section({ name: 'context-mode:instructions', order, text: INSTRUCTIONS });
+    ctx.systemPrompt.section({
+      name: 'context-mode:instructions',
+      order,
+      text: instructions({ batchingGuidance: cfg.batchingGuidance }),
+    });
   } catch (error) {
     log.error('prompt section was not registered', error);
   }

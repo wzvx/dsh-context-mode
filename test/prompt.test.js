@@ -1,11 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { INSTRUCTIONS } from '../lib/prompt.js';
+import { INSTRUCTIONS, instructions } from '../lib/prompt.js';
 
 test('the prompt tells the agent when to batch and when to keep calls separate', () => {
   assert.match(INSTRUCTIONS, /ctx_batch/, 'the batching tool is named');
   assert.match(INSTRUCTIONS, /already know every command/i, 'the merge condition is stated');
   assert.match(INSTRUCTIONS, /decides the next command, keep the calls separate/i, 'the dependency escape hatch is stated');
+});
+
+test('batchingGuidance: false removes only the ctx_batch paragraph', () => {
+  const off = instructions({ batchingGuidance: false });
+  assert.ok(!off.includes('ctx_batch'), 'the merge guidance is gone');
+  assert.ok(!off.includes('keep the calls separate'), 'the escape hatch went with it');
+  // Everything else must be byte-identical, or an A/B run measures two changes.
+  const removed = INSTRUCTIONS.length - off.length;
+  assert.ok(removed > 200 && removed < 400, 'only that one paragraph was removed: ' + removed + ' B');
+  for (const kept of ['ctx_execute', 'ctx_search', 'ctx_index', 'ctx_resume', 'read limit is denied']) {
+    assert.ok(off.includes(kept), kept + ' survives');
+  }
+  assert.equal(instructions({ batchingGuidance: true }), INSTRUCTIONS);
+  assert.equal(instructions(), INSTRUCTIONS, 'default keeps the guidance on');
 });
 
 test('the prompt keeps its existing entry points and stays small', () => {
