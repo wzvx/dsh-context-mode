@@ -5,6 +5,10 @@ its own contract, not upstream context-mode's.
 
 ## Unreleased
 
+- The `denyShellDump` reopen criterion now keys on **output size** (P95 above
+  ~16 KB, or a shell share above 40% *with* a median call above 4 KB) instead of
+  share alone. Measured: 41% share across 221 calls with a 379 B median is command
+  volume, not a dump, and a share-only rule would have triggered on it.
 - `ctx_search` now journals one lightweight row (`kind='decision'`), kept out of the
   byte tables, and `ctx_stats` prints `Pointer use: N ctx_search calls for M replaced
   results (R per pointer)`. That ratio is the guardrail on aggressive replacement:
