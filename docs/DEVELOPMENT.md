@@ -118,10 +118,26 @@ Measured on a live DSH session (2026-12-10/11) with this build: 2.7 MB of tool o
 
 ## 6. Limits and next steps
 
-- [ ] `git init` plus a remote — required before any release or handoff.
+- [x] `git init` plus a remote — done: https://github.com/wzvx/dsh-context-mode.
 - [ ] Publish to npm (currently `private: true`); installs are from a local path.
 - [ ] No screenshot in the README (only `icon.svg`); add a real header-chip image when one exists — never reuse an outdated one.
 - [ ] The only UI is the savings chip; a stats page is an optional enhancement (the data is already in `ctx_stats`).
+### What to watch, and what would trigger a change
+
+Every number below is one query away in `events` (`<DSH_HOME>/context-mode/projects/<hash>/context.db`); `ctx_stats` renders most of them. Review after ~10 real sessions, not per task.
+
+| Indicator | Where | Today | Trigger → change |
+|---|---|---|---|
+| Shell calls per session (`fl_bash`/`pwsh`) | by-tool table | 3–13 per task | Above ~40 for two weeks → revisit `denyShellDump` (single-command shape, default off) |
+| Shell share of produced bytes | by-tool table | 27% (117 KB of 428 KB) | Above 40% → the same revisit, as recorded under "Decisions not to port" |
+| Pointer use (`ctx_search` calls per replaced result) | `Pointer use:` line | 0.0–0.3 | Above 0.5 → replacement is too aggressive: raise the threshold or return more chunks |
+| Replaced results per session | `Pointer use:` line | 15–35 | Doubling with no extra work → inspect chunk selection |
+| Merged commands | `Batching:` line | 0 | Above 0 on real sessions → `ctx_batch` is finally used: do **B** (per-command digest) first, and **C** (per-command timeouts) only if failures appear |
+| `ctx_batch` failures | `SELECT * FROM events WHERE kind='toolerr' AND tool='ctx_batch'` | none | Two or more in a week, or durations near the timeout → do **C** |
+| Tokens kept out | last line of `ctx_stats` | 60k+ per long session | Reduction below ~30% over a week → find the dominant tool before changing any budget |
+
+The order matters: **measure, then decide**. B and C exist only for `ctx_batch`, so they stay unbuilt until the counter says the tool is used; E2 (pointer use) exists so that the *replacement* side cannot quietly go wrong while nobody looks.
+
 - [ ] Two DSH internals are relied on and must be re-checked after a DSH upgrade: `scrubbedParentEnv` (child env base) and the `shell` service passing `request.env` through.
 - [ ] Upstream v2 major bump: walk the checklist at the end of `docs/UPSTREAM-V2.md`.
 - [ ] Keep documentation to `docs/DEVELOPMENT.md` + `docs/UPSTREAM-V2.{md,zh.md}` + `CHANGELOG.md`; `docs/DETAIL.md` was merged here and deleted, do not recreate it.

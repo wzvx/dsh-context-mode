@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { resolveConfig } from '../lib/config.js';
 import { buildIndexTool } from '../lib/tools/index-source.js';
 import { buildSearchTool } from '../lib/tools/search.js';
+import { withStore } from '../lib/db.js';
+import { resolveProject } from '../lib/project.js';
 
 function harness() {
   const dir = mkdtempSync(join(tmpdir(), 'ctx-mode-tool-'));
@@ -36,6 +38,18 @@ test('ctx_index(text) then ctx_search finds the hit', async () => {
     const found = await h.search.execute({ queries: ['state block'] }, h.exec);
     assert.ok(found.text.includes('notes.md #0:'), found.text);
     assert.ok(found.text.includes('compaction'));
+
+    // The search itself is journaled, so pointer use is measurable later.
+    const project = resolveProject(h.dir, h.cfg.dataDir);
+    let row = null;
+    await withStore(project, (store) => {
+      row = store.raw
+        .prepare("SELECT tool, kind, returned_bytes FROM events WHERE tool = 'ctx_search' ORDER BY seq DESC LIMIT 1")
+        .get();
+    });
+    assert.equal(row?.tool, 'ctx_search', 'the call is journaled');
+    assert.equal(row?.kind, 'decision');
+    assert.ok(Number(row?.returned_bytes) > 0, 'the reply size is recorded');
   } finally {
     h.cleanup();
   }

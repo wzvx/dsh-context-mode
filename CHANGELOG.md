@@ -5,6 +5,10 @@ its own contract, not upstream context-mode's.
 
 ## Unreleased
 
+- `ctx_search` now journals one lightweight row (`kind='decision'`), kept out of the
+  byte tables, and `ctx_stats` prints `Pointer use: N ctx_search calls for M replaced
+  results (R per pointer)`. That ratio is the guardrail on aggressive replacement:
+  a rising value means pointers are being followed up, not absorbed.
 - Schema **v2**: `events.batch_size` records how many commands one `ctx_batch`
   call merged. Existing v1 databases are migrated in place with `ALTER TABLE`
   (rows preserved); a database newer than the plugin still errors instead of

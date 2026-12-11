@@ -60,6 +60,34 @@ test('the report counts merged commands and the round trips they saved', async (
   }
 });
 
+test('the report counts pointer use against replaced results', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      appendEvent(store, {
+        sessionId: 'sess-ptr', worktree: h.project.worktree, agent: 'a', kind: 'index',
+        tool: 'fl_bash', ok: true, sandboxBytes: 20_000, returnedBytes: 900, turn: 1,
+      });
+      for (let i = 0; i < 2; i += 1) {
+        appendEvent(store, {
+          sessionId: 'sess-ptr', worktree: h.project.worktree, agent: 'a', kind: 'decision',
+          tool: 'ctx_search', key: 'q', ok: true, returnedBytes: 400, turn: 1,
+        });
+      }
+    });
+    let result = null;
+    await h.seed((store) => {
+      result = buildStats(store, 'sess-ptr', h.cfg);
+    });
+    assert.deepEqual(result.pointers, { searches: 2, replaced: 1, perPointer: 2 });
+    assert.match(result.text, /Pointer use: 2 ctx_search calls for 1 replaced result \(2 per pointer\)\./);
+    // Search rows never pollute the byte tables.
+    assert.ok(!result.text.includes('| ctx_search |'), 'search rows are excluded from the by-tool table');
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('the report omits the batching line when nothing was merged', async () => {
   const h = harness();
   try {
