@@ -22,6 +22,10 @@ service and the compaction session events. Storage uses Node's built-in
 The porting work also drops the original installer/doctor/upgrade tooling,
 which the DSH Plugin Manager replaces.
 
+The agent-facing usage guidance in `lib/prompt.js` is an adaptation of the
+upstream `src/prompt/instructions.md` (which tool to call instead of printing
+raw output, the pointer round-trip, and when to keep tool calls separate).
+
 The item-by-item alignment with context-mode 2.x — what is mirrored, what is
 deliberately not ported and why, and where each patch came from — is kept in
 `docs/UPSTREAM-V2.md` (Chinese: `docs/UPSTREAM-V2.zh.md`), with the change log

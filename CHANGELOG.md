@@ -5,6 +5,12 @@ its own contract, not upstream context-mode's.
 
 ## Unreleased
 
+- The prompt now names `ctx_batch` and states the trade-off: known commands go
+  together in one call, while steps whose result decides the next command stay
+  separate. `test/prompt.test.js` pins both halves plus a 1600 B ceiling, so the
+  static section cannot grow quietly.
+- NOTICE records that the agent-facing guidance adapts upstream
+  `src/prompt/instructions.md`.
 - The header chip is now a list, not a clipboard button: clicking opens a
   floating panel with the largest journaled calls (tool, produced → returned,
   reduction). Copying a `ctx_stats` hint into the composer spent context, which
