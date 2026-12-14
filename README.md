@@ -52,7 +52,14 @@ git clone https://github.com/wzvx/dsh-context-mode.git
 dsh plugin --profile <profile> add ./dsh-context-mode
 ```
 
-Once it is on the registry, the same command accepts the package name (`dsh plugin --profile <profile> add dsh-context-mode`). The bundle patch registers the plugin as `context-mode` automatically; no config file editing is needed.
+This project is **not published to npm**: the registry name `dsh-context-mode` belongs to an unrelated project (`52sujiu/dsh-context-mode`), so `dsh plugin add dsh-context-mode` would install that one instead. Install from a clone, or from a GitHub release tarball:
+
+```sh
+curl -L https://github.com/wzvx/dsh-context-mode/archive/refs/tags/v0.3.0.tar.gz | tar xz
+dsh plugin --profile <profile> add ./dsh-context-mode-0.3.0
+```
+
+The bundle patch registers the plugin as `context-mode` automatically; no config file editing is needed.
 
 ### 3.3 First run
 
