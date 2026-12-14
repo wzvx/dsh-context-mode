@@ -19,7 +19,7 @@ What changes once it is installed:
 - **A big file is not poured into the conversation.** One unranged `read` of a text file over 16 KiB is refused with the exact call to use instead.
 - **A long result becomes a pointer.** Any tool result over 4 KiB is indexed whole; the model sees the matching parts plus one line like `Cut, 13,893 B: ctx_search(…, source:"s8")`. Nothing is discarded — the full text stays searchable.
 - **A compaction no longer loses the thread.** After DSH compacts a session, one small state block comes back with what you were doing, what changed and what is still failing.
-- **You can see the savings.** A small `ctx 97.4%` chip in the session header; click it for the live per-call list (tool, produced → returned, reduction), or call `ctx_stats` for the same numbers in text.
+- **You can see the savings, both ways.** A small `ctx 97%` chip in the session header shows the compression ratio; click it and the panel forks the same raw output into two paths — what DSH's own tail truncation would have put in context (the rest spilling to files) and what the plugin actually put in context (the rest indexed and searchable) — with the net bytes saved, one row per tool, and how concentrated the volume is; `ctx_stats` prints the same numbers as text.
 - **Your data stays local.** One SQLite file per project under `$DSH_HOME/context-mode`; no telemetry; no network access except URLs you explicitly ask it to index.
 
 ## 2. What you will see
@@ -70,7 +70,7 @@ Nothing has to be configured: every limit has a clamped default. Restart DSH (or
 - **The read gate is deliberately narrow.** Only an unranged `read` of a large text file is refused; ranged reads, images, skill/rule files and any storage problem pass. Shell commands are not blocked before they run — they run, and their output is indexed afterwards, so a wrong guess cannot break your work.
 - **Nothing is silently truncated.** A reduced reply always names the source it came from, and the full text can be paged back byte by byte.
 - **State is per project, not per app.** All worktrees of one Git repository share a database; different repositories never mix.
-- **No second surface to maintain.** The only UI is the header chip; everything else is a tool call your agent already makes.
+- **No second surface to maintain.** The only UI is the header chip and the panel behind it; everything else is a tool call your agent already makes.
 
 ## 5. Uninstall and rollback
 
@@ -101,7 +101,7 @@ Yes. Shell execution goes through DSH's own executor (`bash` or `pwsh`); script 
 Not yet — install from a local checkout for now (section 3.2). The plugin is self-contained, so there is no build step.
 
 **How much does it actually save?**
-Ask for `ctx_stats`. In a real session on this project: 2.7 MB produced, 197 KB returned — about 93% kept out.
+Ask for `ctx_stats`. In a real session on this project: 2.7 MB produced, 197 KB returned — about 93% compressed. The table also reports **net saved**: each call is clipped at the Host's per-result cap first, because a result above that cap was never going to enter the context in full.
 
 ## 7. License
 

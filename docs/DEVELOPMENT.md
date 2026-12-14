@@ -56,7 +56,7 @@ Every tool call opens the store, works, and closes it. There is deliberately **n
 | `ctx_index` | Stores a path, folder, raw text or URL in the project index | URL mode is SSRF-guarded (public http(s) only, 20 s timeout, 2 MiB cap); folder mode skips dependency/cache folders |
 | `ctx_search` | Relevance search, source card, ordered read by byte cursor | 5 hits per query, 20-row timeline pages, snippets capped at 800 B (2048 B for fenced code) |
 | `ctx_resume` | Returns the post-compaction state block, or one whole row by `seq` | Block is bounded by `stateBudget` (2048 B) |
-| `ctx_stats` | Produced / returned / saved bytes per scope and per tool, plus a `Batching:` line (calls × commands × round trips saved) | Read-only; also feeds the header chip |
+| `ctx_stats` | Produced / returned / saved bytes per scope and per tool, a **net saved** column (each call clipped at the Host's per-result cap), a distribution line (top call share, median per call, calls above 1 MB), plus a `Batching:` line (calls × commands × round trips saved) | Read-only; also feeds the header chip |
 | `ctx_purge` | Deletes one scope (session / worktree / project) | Requires `confirm: true`; irreversible |
 
 ## 4. Configuration and budgets
@@ -98,7 +98,7 @@ These numbers are one self-consistent set: changing any of them changes golden o
 - **Never go back to global `fetch` for `ctx_index(url)`.** Pinning the socket to the checked address (custom `lookup`) is what stops DNS rebinding; redirects must be re-validated hop by hop; a Fake-IP resolver (Clash/Mihomo) is exempted for DNS names only, never for IP literals.
 - **Env hardening covers both paths.** The subprocess path scrubs after merging the env (`exec.js`); the shell path passes the same neutralised map through `shell.request.env`. DSH itself only strips `KEY|PASSWORD|SECRET|TOKEN` and `DSH_*`, so preload variables would otherwise reach every runtime the shell starts.
 - **Windows specifics.** Script languages run from a temp file (`--file` / `-File`), never `-Command`; the PowerShell family is one branch; processes are owned by DSH's `subprocess`/`shell` services — do not spawn your own.
-- **Client lifecycle.** `client.js` registers the header chip through `ctx.slots.inject` and strings through `ctx.locale.register`; the stats route must stay inside `ctx.effect` so it is disposed on unload. The chip opens a fixed-position panel (no clipboard, no navigation) listing journaled bytes per tool. Head and rows share one CSS grid (`minmax(0,1fr) auto 50px`) so every percentage lands in one column; the accent is `--dsh-accent` → `--dsh-accent-color` → `#4D6BFE`. All copy goes through `ctx.locale.bind`, so a Host language switch re-renders the panel.
+- **Client lifecycle.** `client.js` registers the header chip through `ctx.slots.inject` and strings through `ctx.locale.register`; the stats route must stay inside `ctx.effect` so it is disposed on unload. The chip opens a fixed-position panel (no clipboard, no navigation) listing journaled bytes per tool. The chip shows net saved (`ctx ↓640 KB`), not a ratio: bytes kept out after every call is clipped at the Host's per-result cap, so one runaway dump cannot own the number. The ratio itself is labelled "compression" in the tooltip and the panel, beside the top-call share and the median per call. The head is a three-column grid (`minmax(0,1fr) auto 50px`); rows add a fourth column for each tool's share of produced bytes. The accent is `--dsh-accent` → `--dsh-accent-color` → `#4D6BFE`. All copy goes through `ctx.locale.bind`, so a Host language switch re-renders the panel.
 - **Session id shape.** Agent-side hooks journal `session-<uuid>`; some Web surfaces only know the bare uuid. `sessionIdCandidates()` in `lib/route.js` tries both, so a lookup never silently misses. A miss is logged once per id ("no journaled rows for session ..."), and the chip shows the failure reason instead of an empty label.
 
 ### Decisions not to port
@@ -136,7 +136,7 @@ Every number below is one query away in `events` (`<DSH_HOME>/context-mode/proje
 | Replaced results per session | `Pointer use:` line | 15–35 | Doubling with no extra work → inspect chunk selection |
 | Merged commands | `Batching:` line | 0 | Above 0 on real sessions → `ctx_batch` is finally used: do **B** (per-command digest) first, and **C** (per-command timeouts) only if failures appear |
 | `ctx_batch` failures | `SELECT * FROM events WHERE kind='toolerr' AND tool='ctx_batch'` | none | Two or more in a week, or durations near the timeout → do **C** |
-| Tokens kept out | last line of `ctx_stats` | 60k+ per long session | Reduction below ~30% over a week → find the dominant tool before changing any budget |
+| Tokens kept out | last line of `ctx_stats`, net saved (not compression) | 60k+ per long session | Net saved below ~30% of capped produced over a week → find the dominant tool before changing any budget |
 
 The order matters: **measure, then decide**. B and C exist only for `ctx_batch`, so they stay unbuilt until the counter says the tool is used; E2 (pointer use) exists so that the *replacement* side cannot quietly go wrong while nobody looks.
 

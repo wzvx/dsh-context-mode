@@ -143,7 +143,11 @@ test('the shared report equals ctx_stats output', async () => {
     assert.ok(shared.text.includes('| project | 2 | 102.5 KB | 5.9 KB | 96.7 KB | 94.3% |'));
     assert.ok(shared.text.includes('| fl_bash | 1 | 97.7 KB | 1000 B | 96.7 KB | 99% |'));
     assert.ok(shared.text.includes('| bash | 1 | 4.9 KB | 4.9 KB | 0 B | 0% |'));
-    assert.ok(shared.text.includes('| total | 2 | 102.5 KB | 5.9 KB | 96.7 KB | 94.3% |'));
+    assert.ok(shared.text.includes('| total | 2 | 102.5 KB | 5.9 KB | 96.7 KB | 94.3% | 96.7 KB |'));
+    assert.ok(shared.text.includes('Net saved this session: 96.7 KB — raw 102.5 KB → 5.9 KB visible'));
+    assert.match(shared.text, /Distribution: top 95\.2% of produced in 1 call \(97\.7 KB\) · median reduction 99% over 1 reducing call\./);
+    assert.equal(shared.session.effectiveSaved, 99000, 'net saved clips each call at the Host cap');
+    assert.equal(shared.session.cappedProduced, 105000);
     assert.ok(shared.text.indexOf('| fl_bash |') < shared.text.indexOf('| bash |'));
     assert.ok(shared.text.indexOf('| bash |') < shared.text.indexOf('| total |'));
     assert.deepEqual(byToolForSession(shared.rows, 'sess-report').map((entry) => entry.tool), ['fl_bash', 'bash']);

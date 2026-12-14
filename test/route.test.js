@@ -162,7 +162,20 @@ test('the route returns the per-call rows behind the chip', async () => {
     for (const row of body.byTool) {
       assert.equal(typeof row.bytes, 'number');
       assert.equal(typeof row.returned, 'number');
+      assert.equal(typeof row.share, 'number', 'each tool row carries its share of produced bytes');
     }
+    assert.equal(flBash.share, 70.6, '12000 of 17000 produced bytes');
+    // Net account and distribution ride along with the legacy fields.
+    assert.equal(typeof body.effectiveSaved, 'number');
+    assert.equal(typeof body.cappedProduced, 'number');
+    assert.equal(typeof body.topShare, 'number');
+    assert.equal(typeof body.topBytes, 'number');
+    assert.equal(typeof body.medianPct, 'number');
+    assert.equal(typeof body.reducedCalls, 'number');
+    assert.equal(typeof body.over1MB, 'number');
+    assert.ok(Array.isArray(body.perCall));
+    assert.equal(body.perCall[0].tool, 'fl_bash', 'per-call rows are largest first');
+    assert.equal(body.pct, 88.2, 'the legacy compression percentage is unchanged');
   } finally {
     h.cleanup();
   }

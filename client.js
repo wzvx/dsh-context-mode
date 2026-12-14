@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       failed: '无法读取本会话统计',
       close: '关闭',
       calls: '次调用',
-      keptOut: '节省',
+      keptOut: '净节省',
       produced: '产出',
       returned: '返回',
       recent: '按工具合计',
@@ -22,6 +22,24 @@ window.__ModuleLoader__.load({
       badPayload: '返回格式异常',
       unreachable: '请求失败',
       noRows: '还没有可显示的调用',
+      netSaved: '净节省',
+      compression: '压缩比',
+      raw: '工具原始输出',
+      cappedAt: 'DSH 上限后',
+      inContext: '进上下文',
+      rowNote: '产出 → 进上下文（产出为宿主裁剪前的真实字节）',
+      capNote: 'DSH 单次输出上限：terminal 256 KiB / read 50 KiB / web 200 K 字符',
+      treeRoot: '工具原始输出',
+      nativePath: 'DeepSeek Harness 原生路径',
+      pluginPath: 'context-mode 路径',
+      nativeTail: '尾部超限截断，进上下文 {in}，其余 {rest} 写 spill 文件',
+      pluginTail: '提炼要点，进上下文 {in}，其余 {rest} 入库，可按需检索',
+      noBranch: '本会话无可省：输出未超原生上限',
+      distLine: '压缩比 {pct}% · 其中 {share}% 来自 1 次调用（{bytes}） · 典型单次中位数 {median}%（{reduced} 次有减少的调用）',
+      distLinePlain: '压缩比 {pct}% · 典型单次中位数 {median}%（{reduced} 次有减少的调用）',
+      distLineNoMedian: '压缩比 {pct}% · 其中 {share}% 来自 1 次调用（{bytes}）',
+      ratioLine: '压缩比 {pct}%',
+      share: '占比',
     };
 
     const EN = {
@@ -32,7 +50,7 @@ window.__ModuleLoader__.load({
       failed: 'Session stats unavailable',
       close: 'Close',
       calls: 'calls',
-      keptOut: 'kept out',
+      keptOut: 'net saved',
       produced: 'produced',
       returned: 'returned',
       recent: 'Per tool',
@@ -41,6 +59,24 @@ window.__ModuleLoader__.load({
       badPayload: 'unexpected payload',
       unreachable: 'request failed',
       noRows: 'No calls to show yet',
+      netSaved: 'Net saved',
+      compression: 'compression',
+      raw: 'raw tool output',
+      cappedAt: 'after the DSH cap',
+      inContext: 'in context',
+      rowNote: 'produced → in context (produced is the raw byte count before host clipping)',
+      capNote: 'DSH per-result cap: terminal 256 KiB / read 50 KiB / web 200K chars',
+      treeRoot: 'raw tool output',
+      nativePath: 'DeepSeek Harness native path',
+      pluginPath: 'context-mode path',
+      nativeTail: 'tail truncated past the cap, in context {in}; the other {rest} written to spill files',
+      pluginTail: 'distilled key points, in context {in}; the other {rest} indexed and searchable',
+      noBranch: 'nothing to save: output stayed under the native cap',
+      distLine: 'compression {pct}% · {share}% of it came from 1 call ({bytes}) · median per call {median}% ({reduced} calls with a reduction)',
+      distLinePlain: 'compression {pct}% · median per call {median}% ({reduced} calls with a reduction)',
+      distLineNoMedian: 'compression {pct}% · {share}% of it came from 1 call ({bytes})',
+      ratioLine: 'compression {pct}%',
+      share: 'share',
     };
 
     const CSS = `
@@ -60,27 +96,80 @@ window.__ModuleLoader__.load({
            skin sets #d97757), so the chip follows whichever theme is active. */
         --ctxm-accent: var(--dsw-alias-brand-primary, var(--dsh-accent, var(--dsh-accent-color, #4D6BFE)));
         position: fixed; z-index: 2147483000; box-sizing: border-box;
-        width: 330px; max-height: min(58vh, 460px); overflow: auto;
-        padding: 10px 12px; border-radius: 10px; text-align: left;
+        width: min(380px, calc(100vw - 24px)); max-height: min(58vh, 460px); overflow: auto;
+        padding: 10px; border-radius: 10px; text-align: left;
         font: inherit; font-size: 12px; line-height: 1.45;
         color: var(--dsh-fg, #eee); background: var(--dsh-bg-elevated, #1d1f24);
         border: 1px solid color-mix(in oklab, currentColor 18%, transparent);
         box-shadow: 0 12px 32px rgba(0, 0, 0, .34);
       }
-      /* Head and rows share one grid so every percentage lands in one column. */
-      .ctxm-head, .ctxm-row {
-        display: grid; grid-template-columns: minmax(0, 1fr) auto 50px;
-        align-items: baseline; gap: 8px;
+      /* Left: net-saved label + bytes inline. Right: the compression-ratio block. */
+      .ctxm-head {
+        display: flex; align-items: flex-start; justify-content: space-between;
+        gap: 10px; margin-bottom: 2px;
       }
-      .ctxm-head { margin-bottom: 2px; }
+      .ctxm-head-saved { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+      .ctxm-head-label { font-size: 11px; opacity: .62; white-space: nowrap; }
+      .ctxm-head-value { font-size: 12px; font-variant-numeric: tabular-nums; }
+      .ctxm-row {
+        display: grid; grid-template-columns: minmax(0, 1fr) auto 50px 40px;
+        align-items: baseline; gap: 8px;
+        padding: 3px 0; border-top: 1px solid color-mix(in oklab, currentColor 9%, transparent);
+      }
       .ctxm-headline { font-weight: 600; }
-      .ctxm-sub { opacity: .62; font-size: 11px; font-variant-numeric: tabular-nums; margin-bottom: 6px; }
+      /* The plugin path and the native path are exclusive, not serial: draw them
+         as a tree. Each branch is exactly two rows (label + detail): the detail
+         wraps inside its own column under the label, never back left of the rail. */
+      .ctxm-tree { margin: 4px 0 6px; font-variant-numeric: tabular-nums; }
+      .ctxm-tree-root { font-size: 11.5px; opacity: .8; text-wrap: pretty; }
+      .ctxm-branches { position: relative; margin: 4px 0 0 2px; }
+      /* Stub joining the root line to the first branch, so root → ├ → └ is one rail. */
+      .ctxm-branches::before {
+        content: ''; position: absolute; left: 6px; top: -6px; height: 6px;
+        border-left: 1px solid color-mix(in oklab, currentColor 38%, transparent);
+      }
+      .ctxm-branch { position: relative; margin-bottom: 4px; }
+      .ctxm-branch:last-child { margin-bottom: 0; }
+      .ctxm-branch::before {
+        content: ''; position: absolute; left: 6px; top: 0; bottom: -4px;
+        border-left: 1px solid color-mix(in oklab, currentColor 38%, transparent);
+      }
+      .ctxm-branch:last-child::before { bottom: auto; height: .78em; }
+      .ctxm-branch::after {
+        content: ''; position: absolute; left: 6px; top: .78em; width: 10px;
+        border-top: 1px solid color-mix(in oklab, currentColor 38%, transparent);
+        border-top-left-radius: 3px;
+      }
+      .ctxm-branch-label {
+        position: relative; display: flex; align-items: center; gap: 5px;
+        padding-left: 18px; font-size: 11px; opacity: .95; min-width: 0;
+      }
+      /* Label stays one line; if a brand name ever outgrows the panel it ellipsises
+         instead of pushing the dot away or wrapping under the body text. */
+      .ctxm-branch-name {
+        min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+      }
+      .ctxm-branch-label::before {
+        content: ''; width: 5px; height: 5px; border-radius: 50%; flex: none;
+        background: color-mix(in oklab, currentColor 55%, transparent);
+      }
+      .ctxm-branch-plugin .ctxm-branch-label::before { background: var(--ctxm-accent); }
+      .ctxm-branch-body {
+        padding-left: 28px; font-size: 11px; line-height: 1.45;
+        opacity: .68; overflow-wrap: anywhere; text-wrap: pretty;
+      }
+      .ctxm-tree-line { font-size: 11px; opacity: .68; }
+      .ctxm-note { opacity: .5; font-size: 10px; line-height: 1.35; margin: 4px 0 0; }
+      .ctxm-dist { opacity: .75; font-size: 11px; font-variant-numeric: tabular-nums; margin-bottom: 2px; }
       .ctxm-rows { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; }
-      .ctxm-row { padding: 3px 0; border-top: 1px solid color-mix(in oklab, currentColor 9%, transparent); }
       .ctxm-tool { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .ctxm-num { font-variant-numeric: tabular-nums; opacity: .78; white-space: nowrap; }
       .ctxm-pct { color: var(--ctxm-accent); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
       .ctxm-pct-big { font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
+      /* The big number is a ratio, not "saved": always label it. */
+      .ctxm-pct-label { display: block; font-size: 9px; font-weight: 500; letter-spacing: 0; opacity: .55; line-height: 1.1; }
+      .ctxm-pct-value { display: block; }
+      .ctxm-share { opacity: .55; font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
       .ctxm-none { opacity: .6; margin-top: 8px; }
     `;
 
@@ -90,6 +179,11 @@ window.__ModuleLoader__.load({
       if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
       if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
       return n + ' B';
+    }
+
+    /** Fill {name} placeholders from one dictionary line. */
+    function fill(template, values) {
+      return String(template).replace(/\{(\w+)\}/g, (whole, key) => (values[key] === undefined ? whole : String(values[key])));
     }
 
     /** The slot hands us a session id, but its exact shape varies by peer version. */
@@ -136,6 +230,16 @@ window.__ModuleLoader__.load({
               saved: Number(data.saved) || 0,
               produced: Number(data.produced) || 0,
               returned: Number(data.returned) || 0,
+              // Net account: the bytes that would really have entered the context.
+              effectiveSaved: Number(data.effectiveSaved) || 0,
+              cappedProduced: Number(data.cappedProduced) || 0,
+              // Distribution: concentration, typical call, and big dumps.
+              topShare: Number(data.topShare) || 0,
+              topBytes: Number(data.topBytes) || 0,
+              topTool: typeof data.topTool === 'string' ? data.topTool : '',
+              medianPct: Number(data.medianPct) || 0,
+              reducedCalls: Number(data.reducedCalls) || 0,
+              over1MB: Number(data.over1MB) || 0,
               byTool: Array.isArray(data.byTool) ? data.byTool : [],
             });
           } else {
@@ -189,10 +293,16 @@ window.__ModuleLoader__.load({
       };
 
       const failed = summary !== null && typeof summary.error === 'string';
-      const ok = summary !== null && typeof summary.pct === 'number';
+      const ok = summary !== null && typeof summary.effectiveSaved === 'number';
+      // Folded chip: the compression ratio (same pct as the panel). Empty/failed
+      // sessions keep the dash instead of inventing a 0%.
       const label = ok ? 'ctx ' + summary.pct + '%' : 'ctx —';
       const title = ok
-        ? t('keptOut') + ' ' + formatBytes(summary.saved) + ' · ' + summary.calls + ' ' + t('calls')
+        ? t('keptOut') + ' ' + formatBytes(summary.effectiveSaved)
+          + ' · ' + t('raw') + ' ' + formatBytes(summary.produced)
+          + ' · ' + t('cappedAt') + ' ' + formatBytes(summary.cappedProduced)
+          + ' → ' + t('inContext') + ' ' + formatBytes(summary.returned)
+          + ' · ' + summary.calls + ' ' + t('calls')
         : failed ? t('failed') + ' (' + summary.error + ')' : t('empty');
 
       const rows = [];
@@ -201,15 +311,68 @@ window.__ModuleLoader__.load({
         const style = anchorRect
           ? { top: Math.round(anchorRect.bottom + 8) + 'px', right: Math.max(8, Math.round(window.innerWidth - anchorRect.right)) + 'px' }
           : { top: '48px', right: '12px' };
-        const head = ok
+        const topShare = Number(summary.topShare) || 0;
+        // The compression ratio row is always labelled; the "one call owns most
+        // of it" clause only shows when that is actually true (>= 50%).
+        const reducedCalls = Number(summary.reducedCalls) || 0;
+        // A "median 0%" over zero calls would be a lie: when nothing reduced,
+        // drop the median clause and keep only the labelled compression ratio.
+        const lineKey = topShare >= 0.5
+          ? (reducedCalls > 0 ? 'distLine' : 'distLineNoMedian')
+          : (reducedCalls > 0 ? 'distLinePlain' : 'ratioLine');
+        const distribution = ok
+          ? fill(t(lineKey), {
+            pct: summary.pct,
+            share: Math.round(topShare * 1000) / 10,
+            bytes: formatBytes(summary.topBytes),
+            median: summary.medianPct,
+            reduced: reducedCalls,
+          })
+          : '';
+        const produced = ok ? Number(summary.produced) || 0 : 0;
+        const cappedProduced = ok ? Number(summary.cappedProduced) || 0 : 0;
+        const returnedBytes = ok ? Number(summary.returned) || 0 : 0;
+        const netSaved = ok ? Number(summary.effectiveSaved) || 0 : 0;
+        // Two exclusive paths, not a serial chain: either the plugin is in the way
+        // (indexed + preview) or it is not (the Host truncates and spills). Only
+        // draw the fork when the plugin path actually keeps something out.
+        const hasSavings = ok && netSaved > 0 && cappedProduced > returnedBytes;
+        const emptyOutput = ok && produced <= 0;
+        const tree = hasSavings
+          ? h('div', { className: 'ctxm-tree' },
+            h('div', { className: 'ctxm-tree-root' },
+              t('treeRoot') + ' ' + formatBytes(produced) + ' · ' + summary.calls + ' ' + t('calls')),
+            h('div', { className: 'ctxm-branches' },
+              h('div', { className: 'ctxm-branch ctxm-branch-native' },
+                h('div', { className: 'ctxm-branch-label' },
+                  h('span', { className: 'ctxm-branch-name' }, t('nativePath'))),
+                h('div', { className: 'ctxm-branch-body' }, fill(t('nativeTail'), {
+                  in: formatBytes(cappedProduced),
+                  rest: formatBytes(produced - cappedProduced),
+                }))),
+              h('div', { className: 'ctxm-branch ctxm-branch-plugin' },
+                h('div', { className: 'ctxm-branch-label' },
+                  h('span', { className: 'ctxm-branch-name' }, t('pluginPath'))),
+                h('div', { className: 'ctxm-branch-body' }, fill(t('pluginTail'), {
+                  in: formatBytes(returnedBytes),
+                  rest: formatBytes(produced - returnedBytes),
+                })))),
+            h('div', { className: 'ctxm-note' }, t('capNote')))
+          : h('div', { className: 'ctxm-tree ctxm-tree-empty' },
+            h('div', { className: 'ctxm-tree-line' }, t('noBranch')));
+        const head = ok && !emptyOutput
           ? [
             h('div', { className: 'ctxm-head' },
-              h('span', { className: 'ctxm-headline' }, t('totalKeptOut')),
-              h('span', { className: 'ctxm-num' }, formatBytes(summary.produced) + ' → ' + formatBytes(summary.returned)),
-              h('span', { className: 'ctxm-pct ctxm-pct-big' }, summary.pct + '%')),
-            h('div', { className: 'ctxm-sub' }, t('recent') + ' · ' + summary.calls + ' ' + t('calls')),
+              h('div', { className: 'ctxm-head-saved' },
+                h('span', { className: 'ctxm-head-label' }, t('netSaved')),
+                h('span', { className: 'ctxm-head-value' }, formatBytes(summary.effectiveSaved))),
+              h('span', { className: 'ctxm-pct ctxm-pct-big', title: t('compression') },
+                h('span', { className: 'ctxm-pct-label' }, t('compression')),
+                h('span', { className: 'ctxm-pct-value' }, summary.pct + '%'))),
+            tree,
+            h('div', { className: 'ctxm-dist' }, distribution),
           ]
-          : [h('div', { className: 'ctxm-headline' }, failed ? t('failed') : t('loading'))];
+          : [h('div', { className: 'ctxm-headline' }, failed ? t('failed') : (ok ? t('empty') : t('loading')))];
         const rowsData = ok && Array.isArray(summary.byTool) ? summary.byTool : [];
         const errText = failed
           ? (summary.error === 'bad payload' ? t('badPayload')
@@ -220,8 +383,9 @@ window.__ModuleLoader__.load({
           : rowsData.length > 0
             ? rowsData.map((row, i) => h('div', { className: 'ctxm-row', key: 'r' + i },
               h('span', { className: 'ctxm-tool' }, String(row.tool || '?')),
-              h('span', { className: 'ctxm-num' }, formatBytes(row.bytes) + ' → ' + formatBytes(row.returned)),
-              h('span', { className: 'ctxm-pct' }, rate(row.bytes, row.returned))))
+              h('span', { className: 'ctxm-num', title: t('rowNote') }, formatBytes(row.bytes) + ' → ' + formatBytes(row.returned)),
+              h('span', { className: 'ctxm-pct' }, rate(row.bytes, row.returned)),
+              h('span', { className: 'ctxm-share', title: t('share') }, typeof row.share === 'number' ? row.share + '%' : '')))
             : [h('div', { className: 'ctxm-none' }, t('noRows'))];
         rows.push(h('div', {
           className: 'ctxm-panel',

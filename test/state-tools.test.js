@@ -157,7 +157,7 @@ test('state block carries one savings footer that matches ctx_stats', async () =
       appendEvent(store, { sessionId: 'sess-state', worktree: h.project.worktree, agent: 'a', kind: 'prompt', body: 'go', turn: 1 });
     });
     const block = await h.seed((store) => renderStateBlock(store, h.cfg, 'sess-state'));
-    assert.ok(block.includes('saved: 94.3% (2 calls · 96.7 KB kept out)'), block);
+    assert.ok(block.includes('saved: net 96.7 KB kept out (raw 102.5 KB → 5.9 KB visible, 2 calls · 94.3% compression)'), block);
     assert.equal(block.split('\n').filter((line) => line.startsWith('saved:')).length, 1);
     const stats = await h.stats.execute({}, h.exec);
     assert.ok(stats.text.includes('94.3% this session'), stats.text.split('\n')[0]);
@@ -192,7 +192,7 @@ test('a tiny stateBudget still bounds the block with the savings footer', async 
     const block = await h.seed((store) => renderStateBlock(store, h.cfg, 'sess-state'));
     assert.ok(byteLen(block) <= 256, `${byteLen(block)}`);
     assert.ok(block.includes('saved:'), block);
-    assert.ok(block.includes('(1 call ·'), block);
+    assert.ok(block.includes(', 1 call ·'), block);
   } finally {
     h.cleanup();
   }

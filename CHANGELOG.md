@@ -3,8 +3,24 @@
 All notable changes to `dsh-context-mode`. This package follows the version of
 its own contract, not upstream context-mode's.
 
-## Unreleased
+## 0.3.0 — 2026-12-14
 
+- The panel now shows **two alternative paths** instead of one ratio: the same raw
+  output forks into what the Host's native tail truncation would have injected
+  (`cappedProduced`; the remaining bytes go to spill files) and what the plugin
+  injected (`returned`; the rest is searchable through `ctx_search`). The header
+  pairs `net saved` with its number on the left and keeps the compression ratio as
+  the large figure on the right; the folded chip shows that ratio (`ctx 97%`), with
+  the full numbers in its tooltip.
+- Net saved is `Σ max(0, min(produced, cap(tool)) − returned)`, where `cap` is the
+  Host's own per-result limit (terminal 256 KiB / read 50 KiB / web 200 K chars /
+  fs search 64 KiB), so one runaway 6 MB dump can no longer own the number. It is
+  shown next to the distribution: top-call share, median per call (over calls that
+  actually reduced something), and the count of calls above 1 MB. `ctx_stats` gains
+  a `Net saved` column plus `Net saved`/`Distribution` lines; the post-compaction
+  footer reads `saved: net … (raw … → … visible, N calls · P% compression)`. Old
+  keys keep their old meaning. Caps are configurable via `injectionCapBytes` /
+  `injectionCaps`.
 - The `denyShellDump` reopen criterion now keys on **output size** (P95 above
   ~16 KB, or a shell share above 40% *with* a median call above 4 KB) instead of
   share alone. Measured: 41% share across 221 calls with a 379 B median is command
@@ -28,14 +44,10 @@ its own contract, not upstream context-mode's.
   section cannot grow quietly.
 - NOTICE records that the agent-facing guidance adapts upstream
   `src/prompt/instructions.md`.
-- The header chip is now a list, not a clipboard button: clicking opens a
-  floating panel with the largest journaled calls (tool, produced → returned,
-  reduction). Copying a `ctx_stats` hint into the composer spent context, which
-  defeated the point of the chip.
-- The call list is one row per tool (repeated `grep`/`run_code` calls are
-  summed), and the header states the total as `produced → returned` with the
-  reduction rate in the Host accent colour, sitting in the same grid column as
-  the per-row percentages.
+- The header chip is now a list, not a clipboard button: clicking opens a floating
+  panel with the two-path comparison, the distribution and one row per tool
+  (repeated `grep`/`run_code` calls are summed). Copying a `ctx_stats` hint into the
+  composer spent context, which defeated the point of the chip.
 - Chip copy follows the Host language: the dictionary is registered through
   `ctx.locale.bind`/`ctx.locale.register` inside `ctx.effect`, and a test
   renders the chip under an English Host to prove no Chinese literal is left.

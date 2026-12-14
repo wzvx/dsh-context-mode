@@ -104,28 +104,111 @@ test('the client registers a header chip whose click opens the call list', async
 
   // Open panel: summary present, rows listed.
   react.states = [
-    { pct: 64.9, calls: 192, saved: 174_500, produced: 409_600, returned: 145_000, byTool: [{ tool: 'fl_bash', bytes: 97_800, returned: 59_600 }, { tool: 'grep', bytes: 58_700, returned: 5_700 }] },
+    {
+      pct: 64.9,
+      calls: 192,
+      saved: 174_500,
+      produced: 409_600,
+      returned: 145_000,
+      effectiveSaved: 160_000,
+      cappedProduced: 300_000,
+      topShare: 0.62,
+      topBytes: 186_000,
+      topTool: 'fl_bash',
+      medianPct: 41.2,
+      reducedCalls: 87,
+      over1MB: 0,
+      byTool: [
+        { tool: 'fl_bash', bytes: 97_800, returned: 59_600, share: 61.5 },
+        { tool: 'grep', bytes: 58_700, returned: 5_700, share: 36.9 },
+      ],
+    },
     true,
   ];
   const openTree = renderChip();
+  const openChip = findNodes(openTree, (node) => node.props !== undefined && node.props.className === 'ctxm-chip');
+  assert.equal(openChip[0].props.children[0], 'ctx 64.9%', 'the folded chip shows the compression ratio');
   const panel = findNodes(openTree, (node) => node.props !== undefined && node.props.className === 'ctxm-panel');
   assert.equal(panel.length, 1, 'an open chip renders one panel');
   const head = panel[0].props.children[0];
   assert.equal(head.props.className, 'ctxm-head');
-  assert.equal(head.props.children[0].props.children[0], '节省合计');
-  assert.equal(head.props.children[1].props.children[0], '400.0 KB → 141.6 KB');
-  assert.equal(head.props.children[2].props.className, 'ctxm-pct ctxm-pct-big');
-  assert.equal(head.props.children[2].props.children[0], '64.9%');
-  assert.equal(panel[0].props.children[1].props.children[0], '按工具合计 · 192 次调用');
+  // Left group: "净节省" and its bytes adjacent, no right-aligned number.
+  const savedGroup = head.props.children[0];
+  assert.equal(savedGroup.props.className, 'ctxm-head-saved');
+  assert.equal(savedGroup.props.children[0].props.children[0], '净节省');
+  assert.equal(savedGroup.props.children[1].props.children[0], '156.3 KB');
+  // Right: the labelled compression-ratio block, unchanged.
+  assert.equal(head.props.children[1].props.className, 'ctxm-pct ctxm-pct-big');
+  assert.equal(head.props.children[1].props.title, '压缩比');
+  assert.equal(head.props.children[1].props.children[0].props.children[0], '压缩比');
+  assert.equal(head.props.children[1].props.children[1].props.children[0], '64.9%');
+  const tree = panel[0].props.children[1];
+  assert.equal(tree.props.className, 'ctxm-tree');
+  const treeRoot = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-tree-root');
+  assert.equal(treeRoot[0].props.children[0], '工具原始输出 400.0 KB · 192 次调用');
+  const branchLabels = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch-label')
+    .map((node) => node.props.children[0].props.children[0]);
+  assert.deepEqual(branchLabels, ['DeepSeek Harness 原生路径', 'context-mode 路径']);
+  const branchBodies = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch-body')
+    .map((node) => node.props.children[0]);
+  // native path = cappedProduced, plugin path = returned, and the two "rest" amounts differ.
+  assert.equal(branchBodies[0], '尾部超限截断，进上下文 293.0 KB，其余 107.0 KB 写 spill 文件');
+  assert.equal(branchBodies[1], '提炼要点，进上下文 141.6 KB，其余 258.4 KB 入库，可按需检索');
+  // Every branch is exactly two rows (label + detail); a single long line is the bug we fixed.
+  const branchNodes = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch ctxm-branch-native'
+    || (node.props !== undefined && node.props.className === 'ctxm-branch ctxm-branch-plugin'));
+  assert.equal(branchNodes.length, 2);
+  for (const branch of branchNodes) assert.equal(branch.props.children.length, 2, 'label row + detail row');
+  const capLine = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-note');
+  assert.equal(capLine[0].props.children[0], 'DSH 单次输出上限：terminal 256 KiB / read 50 KiB / web 200 K 字符');
+  // No arithmetic line: net saved is Σ per-call clamp, so it need not equal capped − returned
+  // and side by side it reads as a miscalculation. capNote is the last line of the tree.
+  const collectText = (node) => {
+    if (typeof node === 'string') return node;
+    if (node === null || typeof node !== 'object' || node.props === undefined) return '';
+    const children = node.props.children;
+    return (Array.isArray(children) ? children : [children]).map(collectText).join(' ');
+  };
+  assert.doesNotMatch(collectText(tree), /对比：|≈/);
+  assert.equal(panel[0].props.children[2].props.children[0], '压缩比 64.9% · 其中 62% 来自 1 次调用（181.6 KB） · 典型单次中位数 41.2%（87 次有减少的调用）');
   const rows = findNodes(panel[0], (node) => node.props !== undefined && node.props.className === 'ctxm-row');
   assert.equal(rows.length, 2, 'the panel lists one row per recent call');
   assert.equal(rows[0].props.children[0].props.children[0], 'fl_bash');
   assert.equal(rows[0].props.children[1].props.children[0], '95.5 KB → 58.2 KB');
+  assert.equal(rows[0].props.children[1].props.title, '产出 → 进上下文（产出为宿主裁剪前的真实字节）');
   assert.equal(rows[0].props.children[2].props.className, 'ctxm-pct');
   assert.equal(rows[0].props.children[2].props.children[0], '39%');
+  assert.equal(rows[0].props.children[3].props.className, 'ctxm-share');
+  assert.equal(rows[0].props.children[3].props.children[0], '61.5%');
+
+  // Zero reducing calls: no "median 0%" claim — only the labelled compression ratio.
+  const degraded = {
+    pct: 64.9, calls: 192, produced: 409_600, effectiveSaved: 160_000, cappedProduced: 300_000,
+    returned: 145_000, topShare: 0.62, topBytes: 186_000, medianPct: 0, reducedCalls: 0,
+    byTool: [],
+  };
+  react.states = [degraded, true];
+  const noMedian = findNodes(renderChip(), (node) => node.props !== undefined && node.props.className === 'ctxm-dist');
+  assert.equal(noMedian[0].props.children[0], '压缩比 64.9% · 其中 62% 来自 1 次调用（181.6 KB）');
+  assert.doesNotMatch(noMedian[0].props.children[0], /中位数/);
+  react.states = [{ ...degraded, topShare: 0 }, true];
+  const ratioOnly = findNodes(renderChip(), (node) => node.props !== undefined && node.props.className === 'ctxm-dist');
+  assert.equal(ratioOnly[0].props.children[0], '压缩比 64.9%');
+
+  // Nothing to save: no fork at all, a single line instead.
+  react.states = [{
+    pct: 0, calls: 12, produced: 145_000, effectiveSaved: 0, cappedProduced: 145_000, returned: 145_000,
+    topShare: 0, topBytes: 0, medianPct: 0, reducedCalls: 0, byTool: [],
+  }, true];
+  const flatTree = renderChip();
+  const flatLine = findNodes(flatTree, (node) => node.props !== undefined && node.props.className === 'ctxm-tree-line');
+  assert.equal(flatLine[0].props.children[0], '本会话无可省：输出未超原生上限');
+  assert.equal(findNodes(flatTree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch').length, 0,
+    'a session with nothing to save must not render the fork');
 
   const chips = findNodes(openTree, (node) => node.type === 'button');
   assert.equal(chips[0].props['aria-expanded'], 'true');
+  assert.equal(chips[0].props.title, '净节省 156.3 KB · 工具原始输出 400.0 KB · DSH 上限后 293.0 KB → 进上下文 141.6 KB · 192 次调用');
 
   delete globalThis.window;
   delete globalThis.document;
@@ -154,7 +237,22 @@ test('the chip follows the Host language and ships no hard-coded Chinese', async
     states: [],
   };
   react.states = [
-    { pct: 58.7, calls: 297, saved: 207_969, produced: 902_000, returned: 372_400, byTool: [{ tool: 'fl_bash', bytes: 137_216, returned: 97_996 }] },
+    {
+      pct: 58.7,
+      calls: 297,
+      saved: 207_969,
+      produced: 1_200_000,
+      returned: 372_400,
+      effectiveSaved: 240_000,
+      cappedProduced: 902_000,
+      topShare: 0.55,
+      topBytes: 137_216,
+      topTool: 'fl_bash',
+      medianPct: 41.2,
+      reducedCalls: 87,
+      over1MB: 0,
+      byTool: [{ tool: 'fl_bash', bytes: 137_216, returned: 97_996, share: 15.2 }],
+    },
     true,
   ];
 
@@ -174,13 +272,63 @@ test('the chip follows the Host language and ships no hard-coded Chinese', async
 
   const wrapper = component({ sessionId: 'session-x' });
   const tree = wrapper.type(wrapper.props);
+  const enChip = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-chip');
+  assert.equal(enChip[0].props.children[0], 'ctx 58.7%');
+  assert.equal(enChip[0].props.title, 'net saved 234.4 KB · raw tool output 1.1 MB · after the DSH cap 880.9 KB → in context 363.7 KB · 297 calls');
   const panel = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-panel');
   assert.equal(panel.length, 1);
   const head = panel[0].props.children[0];
-  assert.equal(head.props.children[0].props.children[0], 'Kept out');
-  assert.equal(panel[0].props.children[1].props.children[0], 'Per tool · 297 calls');
-  assert.equal(head.props.children[2].props.children[0], '58.7%');
-  assert.doesNotMatch(JSON.stringify(tree), /[\u4e00-\u9fff]/, 'an English Host must not render Chinese copy');
+  const enSaved = head.props.children[0];
+  assert.equal(enSaved.props.children[0].props.children[0], 'Net saved');
+  assert.equal(enSaved.props.children[1].props.children[0], '234.4 KB');
+  const panelTree = panel[0].props.children[1];
+  assert.equal(panelTree.props.className, 'ctxm-tree');
+  const enRoot = findNodes(panelTree, (node) => node.props !== undefined && node.props.className === 'ctxm-tree-root');
+  assert.equal(enRoot[0].props.children[0], 'raw tool output 1.1 MB · 297 calls');
+  const enLabels = findNodes(panelTree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch-label')
+    .map((node) => node.props.children[0].props.children[0]);
+  assert.deepEqual(enLabels, ['DeepSeek Harness native path', 'context-mode path']);
+  const enBodies = findNodes(panelTree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch-body')
+    .map((node) => node.props.children[0]);
+  assert.equal(enBodies[0], 'tail truncated past the cap, in context 880.9 KB; the other 291.0 KB written to spill files');
+  assert.equal(enBodies[1], 'distilled key points, in context 363.7 KB; the other 808.2 KB indexed and searchable');
+  const enBranchNodes = findNodes(panelTree, (node) => node.props !== undefined
+    && (node.props.className === 'ctxm-branch ctxm-branch-native' || node.props.className === 'ctxm-branch ctxm-branch-plugin'));
+  assert.equal(enBranchNodes.length, 2);
+  for (const branch of enBranchNodes) assert.equal(branch.props.children.length, 2, 'label row + detail row');
+  const enCollectText = (node) => {
+    if (typeof node === 'string') return node;
+    if (node === null || typeof node !== 'object' || node.props === undefined) return '';
+    const children = node.props.children;
+    return (Array.isArray(children) ? children : [children]).map(enCollectText).join(' ');
+  };
+  assert.doesNotMatch(enCollectText(panelTree), /vs native:|≈/);
+  assert.equal(panel[0].props.children[2].props.children[0], 'compression 58.7% · 55% of it came from 1 call (134.0 KB) · median per call 41.2% (87 calls with a reduction)');
+  assert.equal(head.props.children[1].props.title, 'compression');
+  assert.equal(head.props.children[1].props.children[0].props.children[0], 'compression');
+  assert.equal(head.props.children[1].props.children[1].props.children[0], '58.7%');
+  // Zero reducing calls: the median clause disappears instead of "median 0%".
+  react.states = [{
+    pct: 58.7, calls: 297, produced: 1_200_000, effectiveSaved: 240_000, cappedProduced: 902_000,
+    returned: 372_400, topShare: 0.55, topBytes: 137_216, medianPct: 0, reducedCalls: 0,
+    byTool: [],
+  }, true];
+  const degradedTree = wrapper.type(wrapper.props);
+  const degradedDist = findNodes(degradedTree, (node) => node.props !== undefined && node.props.className === 'ctxm-dist');
+  assert.equal(degradedDist[0].props.children[0], 'compression 58.7% · 55% of it came from 1 call (134.0 KB)');
+  assert.doesNotMatch(degradedDist[0].props.children[0], /median/);
+
+  // Nothing to save: one flat line, no fork, in English too.
+  react.states = [{
+    pct: 0, calls: 12, produced: 372_400, effectiveSaved: 0, cappedProduced: 372_400, returned: 372_400,
+    topShare: 0, topBytes: 0, medianPct: 0, reducedCalls: 0, byTool: [],
+  }, true];
+  const flatTree = wrapper.type(wrapper.props);
+  const flatLine = findNodes(flatTree, (node) => node.props !== undefined && node.props.className === 'ctxm-tree-line');
+  assert.equal(flatLine[0].props.children[0], 'nothing to save: output stayed under the native cap');
+  assert.equal(findNodes(flatTree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch').length, 0,
+    'a session with nothing to save must not render the fork');
+  assert.doesNotMatch(JSON.stringify(flatTree), /[\u4e00-\u9fff]/, 'an English Host must not render Chinese copy');
 
   delete globalThis.window;
   delete globalThis.document;

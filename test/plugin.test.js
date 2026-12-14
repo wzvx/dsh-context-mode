@@ -227,6 +227,15 @@ test('built-in exemptions always include skill and merge user extras', () => {
   assert.equal(merged.exemptTools.filter((name) => name === 'fl_bash').length, 1);
 });
 
+test('an invalid injection cap falls back to the per-tool Host caps', () => {
+  assert.equal(resolveConfig({}).injectionCapBytes, null);
+  // "abc" used to fall back to outputCap and silently cap every tool at 16 KiB.
+  assert.equal(resolveConfig({ injectionCapBytes: 'abc' }).injectionCapBytes, null);
+  assert.equal(resolveConfig({ injectionCapBytes: -5 }).injectionCapBytes, null);
+  assert.equal(resolveConfig({ injectionCapBytes: 8192 }).injectionCapBytes, 8192);
+  assert.equal(resolveConfig({ injectionCapBytes: 1e12 }).injectionCapBytes, 67108864);
+});
+
 test('the package ships a Web client half for the header chip', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(manifest.exports['./client'], './client.js');
