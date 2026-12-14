@@ -24,14 +24,15 @@ What changes once it is installed:
 
 ## 2. What you will see
 
-There is no dashboard to learn — the plugin works through four small artifacts:
+There is no dashboard to learn — the plugin works through five small artifacts:
 
 | Where | What appears | What it means |
 |---|---|---|
-| Session header | `ctx 97.4%` | Share of tool output that never entered the context in this session |
+| Session header | `ctx 97.4%` | Compression ratio of this session's tool output: the share of raw bytes that never entered the context. Hover for the exact figures. |
+| The panel (click the chip) | `净节省 696.6 KB`, then a two-path fork | The same raw output under the Host's own tail truncation (capped, the rest spilled to files) versus what the plugin injected (the rest indexed, one `ctx_search` away), plus one row per tool |
 | Instead of a long result | `Cut, 13,893 B: ctx_search(…, source:"s8")` | The result was indexed; ask for the parts you need, or page the whole source |
 | After a compaction | `<context_mode_state …>` block | What you were doing, changed files, open errors, recent decisions |
-| `ctx_stats` | A small table | Produced / returned / saved bytes, by scope and by tool |
+| `ctx_stats` | A table plus `Net saved` / `Distribution` lines | Produced / returned / saved bytes by scope and tool, and what was saved against the Host's per-result caps |
 
 ## 3. Quick start
 
@@ -45,14 +46,14 @@ There is no dashboard to learn — the plugin works through four small artifacts
 
 ### 3.2 Install
 
-This package is not on npm yet, so install it from a clone:
+This project is **not published to npm**: the registry name `dsh-context-mode` belongs to an unrelated project (`52sujiu/dsh-context-mode`), so `dsh plugin add dsh-context-mode` would install that one instead. Install from a clone:
 
 ```sh
 git clone https://github.com/wzvx/dsh-context-mode.git
 dsh plugin --profile <profile> add ./dsh-context-mode
 ```
 
-This project is **not published to npm**: the registry name `dsh-context-mode` belongs to an unrelated project (`52sujiu/dsh-context-mode`), so `dsh plugin add dsh-context-mode` would install that one instead. Install from a clone, or from a GitHub release tarball:
+or, without git, from a release tarball:
 
 ```sh
 curl -L https://github.com/wzvx/dsh-context-mode/archive/refs/tags/v0.3.0.tar.gz | tar xz
