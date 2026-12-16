@@ -8,12 +8,17 @@ window.__ModuleLoader__.load({
     const ZH = {
       title: '上下文节省：点击查看调用明细',
       aria: '上下文节省，点击查看调用明细',
-      empty: '本会话暂无调用记录',
+      empty: '暂无调用记录',
       loading: '读取中…',
-      failed: '无法读取本会话统计',
+      failed: '无法读取累计统计',
       close: '关闭',
       calls: '次调用',
       keptOut: '净节省',
+      scopeLine: '本次对话累计 · 含 {n} 个旧会话',
+      scopeLineOne: '本次对话累计 · 含 1 个旧会话',
+      scopeTitle: '本次对话累计 · ',
+      currentLine: '当前会话：{calls} 次调用 · 压缩比 {pct}%',
+      currentEmpty: '当前会话：暂无调用',
       produced: '产出',
       returned: '返回',
       recent: '按工具合计',
@@ -34,7 +39,7 @@ window.__ModuleLoader__.load({
       pluginPath: 'context-mode 路径',
       nativeTail: '尾部超限截断，进上下文 {in}，其余 {rest} 写 spill 文件',
       pluginTail: '提炼要点，进上下文 {in}，其余 {rest} 入库，可按需检索',
-      noBranch: '本会话无可省：输出未超原生上限',
+      noBranch: '暂无可省：输出未超原生上限',
       distLine: '压缩比 {pct}% · 其中 {share}% 来自 1 次调用（{bytes}） · 典型单次中位数 {median}%（{reduced} 次有减少的调用）',
       distLinePlain: '压缩比 {pct}% · 典型单次中位数 {median}%（{reduced} 次有减少的调用）',
       distLineNoMedian: '压缩比 {pct}% · 其中 {share}% 来自 1 次调用（{bytes}）',
@@ -45,12 +50,17 @@ window.__ModuleLoader__.load({
     const EN = {
       title: 'Context savings: click for the call list',
       aria: 'Context savings, click to open the call list',
-      empty: 'No calls in this session yet',
+      empty: 'No calls recorded yet',
       loading: 'Loading…',
-      failed: 'Session stats unavailable',
+      failed: 'Cumulative stats unavailable',
       close: 'Close',
       calls: 'calls',
       keptOut: 'net saved',
+      scopeLine: 'conversation cumulative · including {n} old sessions',
+      scopeLineOne: 'conversation cumulative · including 1 old session',
+      scopeTitle: 'conversation cumulative · ',
+      currentLine: 'this session: {calls} calls · {pct}% compression',
+      currentEmpty: 'this session: no calls yet',
       produced: 'produced',
       returned: 'returned',
       recent: 'Per tool',
@@ -171,6 +181,8 @@ window.__ModuleLoader__.load({
       .ctxm-pct-value { display: block; }
       .ctxm-share { opacity: .55; font-size: 11px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
       .ctxm-none { opacity: .6; margin-top: 8px; }
+      .ctxm-scope { font-size: 11px; opacity: .68; margin: 4px 0 1px; }
+      .ctxm-current { font-size: 11px; opacity: .52; margin-bottom: 2px; }
     `;
 
     function formatBytes(value) {
@@ -241,6 +253,17 @@ window.__ModuleLoader__.load({
               reducedCalls: Number(data.reducedCalls) || 0,
               over1MB: Number(data.over1MB) || 0,
               byTool: Array.isArray(data.byTool) ? data.byTool : [],
+              oldSessions: Number(data.oldSessions) || 0,
+              sessionCount: Number(data.sessionCount) || 0,
+              current: data.current && typeof data.current === 'object' ? {
+                calls: Number(data.current.calls) || 0,
+                produced: Number(data.current.produced) || 0,
+                returned: Number(data.current.returned) || 0,
+                saved: Number(data.current.saved) || 0,
+                pct: Number(data.current.pct) || 0,
+                effectiveSaved: Number(data.current.effectiveSaved) || 0,
+                cappedProduced: Number(data.current.cappedProduced) || 0,
+              } : null,
             });
           } else {
             setSummary({ error: 'bad payload' });
@@ -294,16 +317,18 @@ window.__ModuleLoader__.load({
 
       const failed = summary !== null && typeof summary.error === 'string';
       const ok = summary !== null && typeof summary.effectiveSaved === 'number';
+      const oldSessions = ok ? Number(summary.oldSessions) || 0 : 0;
       // Folded chip: the compression ratio (same pct as the panel). Empty/failed
       // sessions keep the dash instead of inventing a 0%.
       const label = ok ? 'ctx ' + summary.pct + '%' : 'ctx —';
-      const title = ok
+      const baseTitle = ok
         ? t('keptOut') + ' ' + formatBytes(summary.effectiveSaved)
           + ' · ' + t('raw') + ' ' + formatBytes(summary.produced)
           + ' · ' + t('cappedAt') + ' ' + formatBytes(summary.cappedProduced)
           + ' → ' + t('inContext') + ' ' + formatBytes(summary.returned)
           + ' · ' + summary.calls + ' ' + t('calls')
         : failed ? t('failed') + ' (' + summary.error + ')' : t('empty');
+      const title = oldSessions > 0 ? t('scopeTitle') + baseTitle : baseTitle;
 
       const rows = [];
       if (open) {
@@ -373,6 +398,19 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ctxm-dist' }, distribution),
           ]
           : [h('div', { className: 'ctxm-headline' }, failed ? t('failed') : (ok ? t('empty') : t('loading')))];
+        const scopeNote = ok && oldSessions > 0
+          ? [
+            h('div', { className: 'ctxm-scope', key: 'scope' },
+              fill(t(oldSessions === 1 ? 'scopeLineOne' : 'scopeLine'), { n: oldSessions })),
+            h('div', { className: 'ctxm-current', key: 'current' },
+              summary.current && Number(summary.current.calls) > 0
+                ? fill(t('currentLine'), {
+                  calls: Number(summary.current.calls) || 0,
+                  pct: Number(summary.current.pct) || 0,
+                })
+                : t('currentEmpty')),
+          ]
+          : [];
         const rowsData = ok && Array.isArray(summary.byTool) ? summary.byTool : [];
         const errText = failed
           ? (summary.error === 'bad payload' ? t('badPayload')
@@ -394,6 +432,7 @@ window.__ModuleLoader__.load({
           'aria-label': t('title'),
         },
         ...head,
+        ...scopeNote,
         h('div', { className: 'ctxm-rows' }, ...body)));
       }
 

@@ -7,7 +7,7 @@ import { resolveConfig } from '../lib/config.js';
 import { withStore } from '../lib/db.js';
 import { appendEvent } from '../lib/journal.js';
 import { resolveProject } from '../lib/project.js';
-import { NO_DATA, buildStats, byToolForSession } from '../lib/report.js';
+import { NO_DATA, buildStats, byToolForScope, byToolForSession } from '../lib/report.js';
 import { buildStatsTool } from '../lib/tools/stats.js';
 
 function harness() {
@@ -163,6 +163,43 @@ test('an untouched project reports no data', async () => {
     assert.equal(shared.text, NO_DATA);
     assert.equal(shared.session.pct, 0);
     assert.equal(shared.session.calls, 0);
+    const scoped = await h.seed((store) => buildStats(store, 'sess-report', h.cfg, {
+      scopeSessionIds: ['sess-report'],
+    }));
+    assert.equal(scoped.scope.calls, 0);
+    assert.deepEqual(scoped.scopeByTool, []);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('buildStats can aggregate a conversation scope without changing the report', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      const add = (sessionId, tool, produced, returned) => appendEvent(store, {
+        sessionId, worktree: h.project.worktree, agent: 'a', kind: 'cmd', tool,
+        key: tool, ok: true, sandboxBytes: produced, returnedBytes: returned, turn: 1,
+      });
+      add('sess-a', 'fl_bash', 1000, 100);
+      add('sess-b', 'grep', 2000, 200);
+      add('sess-other', 'read', 9000, 900);
+    });
+    const { plain, scoped } = await h.seed((store) => ({
+      plain: buildStats(store, 'sess-b', h.cfg),
+      scoped: buildStats(store, 'sess-b', h.cfg, { scopeSessionIds: ['sess-a', 'sess-b'] }),
+    }));
+    assert.equal(plain.scope, undefined, 'the default report stays session/project only');
+    assert.equal(scoped.text, plain.text, 'ctx_stats text is unchanged by the extra scope');
+    assert.equal(scoped.project.calls, 3);
+    assert.equal(scoped.session.calls, 1);
+    assert.equal(scoped.scope.calls, 2);
+    assert.equal(scoped.scope.produced, 3000);
+    assert.equal(scoped.scope.returned, 300);
+    assert.equal(scoped.scope.saved, 2700);
+    assert.equal(scoped.scope.pct, 90);
+    assert.deepEqual(scoped.scopeByTool.map((entry) => entry.tool), ['grep', 'fl_bash']);
+    assert.deepEqual(byToolForScope(scoped.rows, ['sess-a', 'sess-b']).map((entry) => entry.tool), ['grep', 'fl_bash']);
   } finally {
     h.cleanup();
   }

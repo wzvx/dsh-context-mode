@@ -31,6 +31,29 @@ function fakeRes() {
   };
 }
 
+function fakeSessionData({ id, header = {}, inheritedEventCount = 0, events = [] } = {}) {
+  const data = {
+    header: { id, ...header },
+    inheritedEventCount,
+    async readEvents(from, to) {
+      return events.slice(from, to);
+    },
+  };
+  const opened = [];
+  return {
+    data,
+    opened,
+    service: {
+      async open(requested, options) {
+        opened.push({ id: requested, options });
+        const bare = String(id).replace(/^session-/, '');
+        if (requested !== id && requested !== bare) throw new Error('unknown session');
+        return data;
+      },
+    },
+  };
+}
+
 function harness() {
   const dir = mkdtempSync(join(tmpdir(), 'ctx-mode-route-'));
   const dataDir = mkdtempSync(join(tmpdir(), 'ctx-mode-routedata-'));
@@ -44,8 +67,10 @@ function harness() {
     project,
     log,
     seed: (fn) => withStore(project, fn),
-    route(connection) {
-      const ctx = { get: (name) => (name === 'connection' ? connection : undefined) };
+    route(connection, sessionData) {
+      const ctx = {
+        get: (name) => (name === 'connection' ? connection : name === 'sessionData' ? sessionData : undefined),
+      };
       return buildStatsRoute({ ctx, cfg, log });
     },
     cleanup: () => {
@@ -176,6 +201,171 @@ test('the route returns the per-call rows behind the chip', async () => {
     assert.ok(Array.isArray(body.perCall));
     assert.equal(body.perCall[0].tool, 'fl_bash', 'per-call rows are largest first');
     assert.equal(body.pct, 88.2, 'the legacy compression percentage is unchanged');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('the route aggregates a continued conversation via inherited call ids', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      const add = (sessionId, tool, produced, returned, callId) => appendEvent(store, {
+        sessionId, worktree: h.project.worktree, agent: 'a', kind: 'cmd', tool,
+        key: tool, ok: true, sandboxBytes: produced, returnedBytes: returned, turn: 1, callId,
+      });
+      add('session-old', 'fl_bash', 1000, 100, 'call_old_1');
+      add('session-old', 'grep', 500, 50, 'call_old_2');
+      add('session-new', 'read', 2000, 200, 'call_new_1');
+      add('session-unrelated', 'web_fetch', 7000, 700, 'call_unrelated');
+    });
+    const session = fakeSessionData({
+      id: 'session-new',
+      header: { cwd: h.dir, isSeeded: true },
+      inheritedEventCount: 3,
+      events: [
+        { type: 'tool/call', data: { callId: 'call_old_1' } },
+        { type: 'tool/call', data: { callId: 'call_old_2' } },
+        { type: 'session/end-seed', data: { inherited: true } },
+      ],
+    });
+    const route = h.route(undefined, session.service);
+    const res = fakeRes();
+    await route.handler({ method: 'GET', url: '/api/dsh-context-mode/stats?session=session-new' }, res);
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.equal(body.scope, 'conversation');
+    assert.equal(body.session, 'session-new');
+    assert.equal(body.sessionCount, 2);
+    assert.equal(body.oldSessions, 1);
+    assert.equal(body.calls, 3, 'old + current calls, not the unrelated project session');
+    assert.equal(body.produced, 3500);
+    assert.equal(body.returned, 350);
+    assert.equal(body.saved, 3150);
+    assert.equal(body.pct, 90);
+    assert.equal(body.current.calls, 1, 'the current-session line stays separate');
+    assert.equal(body.current.produced, 2000);
+    assert.equal(body.current.returned, 200);
+    assert.equal(body.current.pct, 90);
+    assert.deepEqual(body.byTool.map((row) => row.tool), ['read', 'fl_bash', 'grep']);
+    assert.equal(body.byTool[0].bytes, 2000);
+    assert.equal(body.byTool[0].share, 57.1);
+    assert.equal(body.byTool[1].share, 28.6);
+    assert.equal(body.byTool[2].share, 14.3);
+    assert.equal(body.perCall.length, 3);
+    assert.equal(body.perCall[0].tool, 'read', 'per-call rows are scoped to the conversation');
+    assert.equal(session.opened.length, 1);
+
+    // A second poll reuses the resolved lineage instead of opening the session again.
+    const again = fakeRes();
+    await route.handler({ method: 'GET', url: '/api/dsh-context-mode/stats?session=session-new' }, again);
+    assert.equal(again.statusCode, 200);
+    assert.equal(session.opened.length, 1, 'the lineage cache avoids reopening on the next poll');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('the route returns parent stats before the new session has any rows', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      appendEvent(store, {
+        sessionId: 'session-before-compact', worktree: h.project.worktree, agent: 'a', kind: 'cmd',
+        tool: 'fl_bash', key: 'fl_bash', ok: true, sandboxBytes: 4000, returnedBytes: 400, turn: 1,
+        callId: 'call_before',
+      });
+    });
+    const session = fakeSessionData({
+      id: 'session-after-compact',
+      header: { cwd: h.dir, isSeeded: true },
+      inheritedEventCount: 1,
+      events: [{ type: 'tool/call', data: { callId: 'call_before' } }],
+    });
+    const res = fakeRes();
+    await h.route(undefined, session.service).handler({
+      method: 'GET', url: '/api/dsh-context-mode/stats?session=session-after-compact',
+    }, res);
+    assert.equal(res.statusCode, 200, 'the header cwd resolves the existing project database');
+    const body = JSON.parse(res.body);
+    assert.equal(body.session, 'session-after-compact');
+    assert.equal(body.calls, 1);
+    assert.equal(body.produced, 4000);
+    assert.equal(body.current.calls, 0, 'the new session itself has no calls yet');
+    assert.equal(body.current.pct, 0);
+    assert.equal(body.sessionCount, 1);
+    assert.equal(body.oldSessions, 1);
+    assert.deepEqual(body.byTool.map((row) => row.tool), ['fl_bash']);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('the route folds a multi-generation continuation into one conversation', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      const add = (sessionId, tool, produced, returned, callId) => appendEvent(store, {
+        sessionId, worktree: h.project.worktree, agent: 'a', kind: 'cmd', tool,
+        key: tool, ok: true, sandboxBytes: produced, returnedBytes: returned, turn: 1, callId,
+      });
+      add('session-gp', 'fl_bash', 1000, 100, 'call_gp');
+      add('session-parent', 'grep', 2000, 200, 'call_parent');
+      add('session-child', 'read', 3000, 300, 'call_child');
+    });
+    const session = fakeSessionData({
+      id: 'session-child',
+      header: { cwd: h.dir, isSeeded: true },
+      inheritedEventCount: 2,
+      events: [
+        { type: 'tool/call', data: { callId: 'call_gp' } },
+        { type: 'tool/result', data: { message: { toolCallId: 'call_parent' } } },
+      ],
+    });
+    const res = fakeRes();
+    await h.route(undefined, session.service).handler({
+      method: 'GET', url: '/api/dsh-context-mode/stats?session=session-child',
+    }, res);
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.equal(body.calls, 3);
+    assert.equal(body.produced, 6000);
+    assert.equal(body.sessionCount, 3);
+    assert.equal(body.oldSessions, 2);
+    assert.equal(body.current.calls, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('the route keeps a non-seeded session scoped to itself, not the project', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      const add = (sessionId, produced, returned) => appendEvent(store, {
+        sessionId, worktree: h.project.worktree, agent: 'a', kind: 'cmd', tool: 'fl_bash',
+        key: 'fl_bash', ok: true, sandboxBytes: produced, returnedBytes: returned, turn: 1,
+      });
+      add('session-solo', 1000, 100);
+      add('session-other', 9000, 900);
+    });
+    const session = fakeSessionData({
+      id: 'session-solo',
+      header: { cwd: h.dir, isSeeded: false },
+      inheritedEventCount: 0,
+    });
+    const res = fakeRes();
+    await h.route(undefined, session.service).handler({
+      method: 'GET', url: '/api/dsh-context-mode/stats?session=session-solo',
+    }, res);
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.equal(body.calls, 1);
+    assert.equal(body.produced, 1000);
+    assert.equal(body.sessionCount, 1);
+    assert.equal(body.oldSessions, 0);
+    assert.equal(body.current.calls, 1);
+    assert.deepEqual(body.byTool.map((row) => row.tool), ['fl_bash']);
   } finally {
     h.cleanup();
   }

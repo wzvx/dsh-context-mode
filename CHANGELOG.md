@@ -3,6 +3,27 @@
 All notable changes to `dsh-context-mode`. This package follows the version of
 its own contract, not upstream context-mode's.
 
+## 0.4.0 — 2026-12-16
+
+- The header chip now follows the conversation across DSH continuations and
+  compactions. When DSH gives the thread a new session id, the plugin opens the
+  current session read-only, takes the structural call ids from its inherited
+  event prefix, and matches them to `events.call_id` in the project database to
+  recover the earlier session(s). No DSH change and no schema migration. The
+  chip's totals, per-tool rows, and per-call list span the chain; the panel shows
+  `本次对话累计 · 含 N 个旧会话` and a separate current-session calls/ratio line
+  (English: `conversation cumulative · including N old sessions`). Single-session
+  chips keep the previous layout.
+- This is a continuation chain, not project-wide totals: unrelated sessions in the
+  same project and side/subagent chats are excluded. If lineage cannot be resolved
+  (no `sessionData` service, no matching call ids, legacy rows without `call_id`),
+  the chip falls back to the current session only. A current session with no rows
+  yet resolves its project database through the header `cwd`, so the chip no
+  longer shows zero while the first new call is pending. `ctx_stats` text and the
+  `session`/`project` rows are unchanged.
+- Tests: `test/lineage.test.js` plus new route, client, and report cases; README
+  and `docs/DEVELOPMENT.md` describe the lineage and its limits.
+
 ## 0.3.0 — 2026-12-14
 
 - The panel now shows **two alternative paths** instead of one ratio: the same raw

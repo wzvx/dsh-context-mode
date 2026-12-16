@@ -202,9 +202,31 @@ test('the client registers a header chip whose click opens the call list', async
   }, true];
   const flatTree = renderChip();
   const flatLine = findNodes(flatTree, (node) => node.props !== undefined && node.props.className === 'ctxm-tree-line');
-  assert.equal(flatLine[0].props.children[0], '本会话无可省：输出未超原生上限');
+  assert.equal(flatLine[0].props.children[0], '暂无可省：输出未超原生上限');
   assert.equal(findNodes(flatTree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch').length, 0,
     'a session with nothing to save must not render the fork');
+
+  // A continued conversation: totals span old + current, with the current session
+  // called out separately instead of showing 0 after the new session id appears.
+  react.states = [{
+    pct: 64.9, calls: 250, saved: 220_000, produced: 500_000, returned: 175_000,
+    effectiveSaved: 200_000, cappedProduced: 380_000, topShare: 0.62, topBytes: 186_000,
+    medianPct: 41.2, reducedCalls: 87, over1MB: 0, byTool: [],
+    oldSessions: 1, sessionCount: 2,
+    current: { calls: 58, produced: 90_000, returned: 30_000, saved: 60_000, pct: 66.7, effectiveSaved: 60_000, cappedProduced: 90_000 },
+  }, true];
+  const continuedTree = renderChip();
+  const continuedChip = findNodes(continuedTree, (node) => node.props !== undefined && node.props.className === 'ctxm-chip');
+  assert.equal(continuedChip[0].props.title.startsWith('本次对话累计 · 净节省 '), true,
+    'the folded chip title names the conversation scope');
+  const scopeLine = findNodes(continuedTree, (node) => node.props !== undefined && node.props.className === 'ctxm-scope');
+  assert.equal(scopeLine[0].props.children[0], '本次对话累计 · 含 1 个旧会话');
+  const currentLine = findNodes(continuedTree, (node) => node.props !== undefined && node.props.className === 'ctxm-current');
+  assert.equal(currentLine[0].props.children[0], '当前会话：58 次调用 · 压缩比 66.7%');
+
+  // A single-session chip does not show the conversation-scope lines.
+  const plainPanel = findNodes(openTree, (node) => node.props !== undefined && node.props.className === 'ctxm-panel');
+  assert.equal(findNodes(plainPanel[0], (node) => node.props !== undefined && node.props.className === 'ctxm-scope').length, 0);
 
   const chips = findNodes(openTree, (node) => node.type === 'button');
   assert.equal(chips[0].props['aria-expanded'], 'true');
@@ -329,6 +351,23 @@ test('the chip follows the Host language and ships no hard-coded Chinese', async
   assert.equal(findNodes(flatTree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch').length, 0,
     'a session with nothing to save must not render the fork');
   assert.doesNotMatch(JSON.stringify(flatTree), /[\u4e00-\u9fff]/, 'an English Host must not render Chinese copy');
+
+  // Continued-conversation copy also follows the English Host.
+  react.states = [{
+    pct: 60, calls: 300, saved: 120_000, produced: 500_000, returned: 200_000,
+    effectiveSaved: 110_000, cappedProduced: 380_000, topShare: 0.55, topBytes: 150_000,
+    medianPct: 40, reducedCalls: 50, over1MB: 0, byTool: [],
+    oldSessions: 1, sessionCount: 2,
+    current: { calls: 120, produced: 80_000, returned: 40_000, saved: 40_000, pct: 50, effectiveSaved: 40_000, cappedProduced: 80_000 },
+  }, true];
+  const continuedTree = wrapper.type(wrapper.props);
+  const continuedChip = findNodes(continuedTree, (node) => node.props !== undefined && node.props.className === 'ctxm-chip');
+  assert.equal(continuedChip[0].props.title.startsWith('conversation cumulative · '), true);
+  const continuedScope = findNodes(continuedTree, (node) => node.props !== undefined && node.props.className === 'ctxm-scope');
+  assert.equal(continuedScope[0].props.children[0], 'conversation cumulative · including 1 old session');
+  const continuedCurrent = findNodes(continuedTree, (node) => node.props !== undefined && node.props.className === 'ctxm-current');
+  assert.equal(continuedCurrent[0].props.children[0], 'this session: 120 calls · 50% compression');
+  assert.doesNotMatch(JSON.stringify(continuedTree), /[\u4e00-\u9fff]/, 'the scoped copy stays English');
 
   delete globalThis.window;
   delete globalThis.document;

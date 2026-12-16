@@ -3,7 +3,7 @@
 <p align="center">
   <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A524.15-339933">
   <img alt="License" src="https://img.shields.io/badge/license-ELv2-blue">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.2.0-informational">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.4.0-informational">
 </p>
 
 ---
@@ -19,7 +19,7 @@ What changes once it is installed:
 - **A big file is not poured into the conversation.** One unranged `read` of a text file over 16 KiB is refused with the exact call to use instead.
 - **A long result becomes a pointer.** Any tool result over 4 KiB is indexed whole; the model sees the matching parts plus one line like `Cut, 13,893 B: ctx_search(…, source:"s8")`. Nothing is discarded — the full text stays searchable.
 - **A compaction no longer loses the thread.** After DSH compacts a session, one small state block comes back with what you were doing, what changed and what is still failing.
-- **You can see the savings, both ways.** A small `ctx 97%` chip in the session header shows the compression ratio; click it and the panel forks the same raw output into two paths — what DSH's own tail truncation would have put in context (the rest spilling to files) and what the plugin actually put in context (the rest indexed and searchable) — with the net bytes saved, one row per tool, and how concentrated the volume is; `ctx_stats` prints the same numbers as text.
+- **You can see the savings, both ways.** A small `ctx 97%` chip in the session header shows the compression ratio of the whole conversation: when DSH continues or compacts the thread into a new session id, the earlier sessions stay in that total. Click it and the panel forks the same raw output into two paths — what DSH's own tail truncation would have put in context (the rest spilling to files) and what the plugin actually put in context (the rest indexed and searchable) — with the net bytes saved, one row per tool, and how concentrated the volume is; `ctx_stats` prints the current-session and project breakdown as text.
 - **Your data stays local.** One SQLite file per project under `$DSH_HOME/context-mode`; no telemetry; no network access except URLs you explicitly ask it to index.
 
 ## 2. What you will see
@@ -28,11 +28,11 @@ There is no dashboard to learn — the plugin works through five small artifacts
 
 | Where | What appears | What it means |
 |---|---|---|
-| Session header | `ctx 97.4%` | Compression ratio of this session's tool output: the share of raw bytes that never entered the context. Hover for the exact figures. |
-| The panel (click the chip) | `净节省 696.6 KB`, then a two-path fork | The same raw output under the Host's own tail truncation (capped, the rest spilled to files) versus what the plugin injected (the rest indexed, one `ctx_search` away), plus one row per tool |
+| Session header | `ctx 97.4%` | Compression ratio of this conversation's tool output: the share of raw bytes that never entered the context. After a continuation into a new session id, earlier sessions are matched back in; the tooltip starts with `本次对话累计 ·` and the panel names how many old sessions it includes. Hover for the exact figures. |
+| The panel (click the chip) | `净节省 696.6 KB`, then a two-path fork | The same raw output under the Host's own tail truncation (capped, the rest spilled to files) versus what the plugin injected (the rest indexed, one `ctx_search` away), plus one row per tool. When old sessions are included, a scope line and the current session's own calls/ratio appear above the rows. |
 | Instead of a long result | `Cut, 13,893 B: ctx_search(…, source:"s8")` | The result was indexed; ask for the parts you need, or page the whole source |
 | After a compaction | `<context_mode_state …>` block | What you were doing, changed files, open errors, recent decisions |
-| `ctx_stats` | A table plus `Net saved` / `Distribution` lines | Produced / returned / saved bytes by scope and tool, and what was saved against the Host's per-result caps |
+| `ctx_stats` | A table plus `Net saved` / `Distribution` lines | Produced / returned / saved bytes for the current session and the project, by tool, and what was saved against the Host's per-result caps |
 
 ## 3. Quick start
 
@@ -56,8 +56,8 @@ dsh plugin --profile <profile> add ./dsh-context-mode
 or, without git, from a release tarball:
 
 ```sh
-curl -L https://github.com/wzvx/dsh-context-mode/archive/refs/tags/v0.3.0.tar.gz | tar xz
-dsh plugin --profile <profile> add ./dsh-context-mode-0.3.0
+curl -L https://github.com/wzvx/dsh-context-mode/archive/refs/tags/v0.4.0.tar.gz | tar xz
+dsh plugin --profile <profile> add ./dsh-context-mode-0.4.0
 ```
 
 The bundle patch registers the plugin as `context-mode` automatically; no config file editing is needed.
@@ -78,6 +78,7 @@ Nothing has to be configured: every limit has a clamped default. Restart DSH (or
 - **The read gate is deliberately narrow.** Only an unranged `read` of a large text file is refused; ranged reads, images, skill/rule files and any storage problem pass. Shell commands are not blocked before they run — they run, and their output is indexed afterwards, so a wrong guess cannot break your work.
 - **Nothing is silently truncated.** A reduced reply always names the source it came from, and the full text can be paged back byte by byte.
 - **State is per project, not per app.** All worktrees of one Git repository share a database; different repositories never mix.
+- **The chip is per conversation, not per project.** When DSH moves a thread to a new session id, the old session is linked by the tool-call ids preserved in the new session's inherited history; unrelated sessions in the same project and side/subagent chats are never folded in. If the link cannot be established, the chip shows the current session only rather than a project total.
 - **No second surface to maintain.** The only UI is the header chip and the panel behind it; everything else is a tool call your agent already makes.
 
 ## 5. Uninstall and rollback
@@ -101,6 +102,9 @@ Into the project index. The `Cut, N B` line names the source; `ctx_search` with 
 
 **Does the state block replace my own notes?**
 No. It is a small deterministic summary (last request, changed files, open errors, decisions) rebuilt from the journal after a compaction; it does not summarize or rewrite anything.
+
+**Why did the chip reset after compaction or continuation?**
+It should not. DSH gives the continued thread a new session id, so the plugin matches the earlier session through the tool calls preserved in the new session's inherited history and adds its stats to the same chip. If earlier sessions contributed, the panel shows `本次对话累计 · 含 N 个旧会话` and a separate current-session line. Sessions in the same project that are not part of this continuation, and side/subagent chats, are excluded; if no match can be established the chip shows the current session only. `ctx_stats` still reports the current session and the project.
 
 **Does it work on Windows?**
 Yes. Shell execution goes through DSH's own executor (`bash` or `pwsh`); script languages run from a temporary file.
