@@ -8,6 +8,8 @@ import { withStore } from '../lib/db.js';
 import { appendEvent } from '../lib/journal.js';
 import { resolveProject } from '../lib/project.js';
 import { NO_DATA, buildStats, byToolForScope, byToolForSession } from '../lib/report.js';
+import { insertSource, markSourcesAccessed } from '../lib/store.js';
+import { chunkText } from '../lib/chunk.js';
 import { buildStatsTool } from '../lib/tools/stats.js';
 
 function harness() {
@@ -60,7 +62,7 @@ test('the report counts merged commands and the round trips they saved', async (
   }
 });
 
-test('the report counts pointer use against replaced results', async () => {
+test('the report counts retrieval against replaced results', async () => {
   const h = harness();
   try {
     await h.seed((store) => {
@@ -79,8 +81,9 @@ test('the report counts pointer use against replaced results', async () => {
     await h.seed((store) => {
       result = buildStats(store, 'sess-ptr', h.cfg);
     });
-    assert.deepEqual(result.pointers, { searches: 2, replaced: 1, perPointer: 2 });
-    assert.match(result.text, /Pointer use: 2 ctx_search calls for 1 replaced result \(2 per pointer\)\./);
+    assert.deepEqual(result.pointers, { searches: 2, replaced: 1, perPointer: 2, readBack: 0, rederived: 0 });
+    assert.match(result.text, /Retrieval: 2 ctx_search calls for 1 replaced result \(2 per pointer\); 0 of 1 replaced source read back; 0 re-produced while an unread indexed copy existed\./);
+    assert.match(result.text, /Retrieval health: high read-back \(2 searches per pointer\)/);
     // Search rows never pollute the byte tables.
     assert.ok(!result.text.includes('| ctx_search |'), 'search rows are excluded from the by-tool table');
   } finally {
@@ -88,6 +91,69 @@ test('the report counts pointer use against replaced results', async () => {
   }
 });
 
+test('retrieval health names read-back and re-produced unread content', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      const insert = (label, extra = {}) => insertSource(store, {
+        sessionId: 'sess-health', worktree: h.project.worktree, agent: 'a', kind: 'content',
+        label, chunks: chunkText(`body of ${label}`, 'text', 4096), units: [], origin: 'replace', ...extra,
+      });
+      for (const label of ['r1', 'r2', 'r3']) {
+        appendEvent(store, {
+          sessionId: 'sess-health', worktree: h.project.worktree, agent: 'a', kind: 'index',
+          tool: 'fl_bash', key: label, ok: true, sandboxBytes: 20_000, returnedBytes: 900, turn: 1,
+        });
+      }
+      // A ctx_index row is a stored source, not a replaced result.
+      appendEvent(store, {
+        sessionId: 'sess-health', worktree: h.project.worktree, agent: 'a', kind: 'index',
+        tool: 'ctx_index', key: 'manual.md', ok: true, turn: 1,
+      });
+      const first = insert('r1');
+      insert('r2');
+      markSourcesAccessed(store, [first.sourceId]);
+      insert('r3', { duplicateOf: first.sourceId });
+    });
+    let result = null;
+    await h.seed((store) => { result = buildStats(store, 'sess-health', h.cfg); });
+    assert.equal(result.pointers.replaced, 3, 'ctx_index rows are not replaced results');
+    assert.equal(result.pointers.readBack, 1);
+    assert.equal(result.pointers.rederived, 1);
+    assert.match(result.text, /Retrieval: 0 ctx_search calls for 3 replaced results \(0 per pointer\); 1 of 3 replaced sources read back; 1 re-produced while an unread indexed copy existed\./);
+    assert.match(result.text, /Retrieval health: bypassed \(1 of 3 replaced results re-produced while an unread copy was indexed\)/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('retrieval health stays OK when read-back and re-production are rare', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      for (let i = 0; i < 4; i += 1) {
+        appendEvent(store, {
+          sessionId: 'sess-ok', worktree: h.project.worktree, agent: 'a', kind: 'index',
+          tool: 'fl_bash', key: `r${i}`, ok: true, sandboxBytes: 20_000, returnedBytes: 900, turn: 1,
+        });
+        insertSource(store, {
+          sessionId: 'sess-ok', worktree: h.project.worktree, agent: 'a', kind: 'content',
+          label: `r${i}`, chunks: chunkText(`ok body ${i}`, 'text', 4096), units: [], origin: 'replace',
+        });
+      }
+      appendEvent(store, {
+        sessionId: 'sess-ok', worktree: h.project.worktree, agent: 'a', kind: 'decision',
+        tool: 'ctx_search', key: 'q', ok: true, returnedBytes: 400, turn: 1,
+      });
+    });
+    let result = null;
+    await h.seed((store) => { result = buildStats(store, 'sess-ok', h.cfg); });
+    assert.equal(result.pointers.perPointer, 0.25);
+    assert.match(result.text, /Retrieval health: OK — replacement is doing the saving; read-back stays low and re-production is rare\./);
+  } finally {
+    h.cleanup();
+  }
+});
 test('the report omits the batching line when nothing was merged', async () => {
   const h = harness();
   try {

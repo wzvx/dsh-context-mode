@@ -1,6 +1,6 @@
 {
   "name": "dsh-context-mode",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Keeps large tool output out of the DeepSeek Harness context window: code-mode execution, a per-project FTS5 index, searchable pointers, and post-compaction state blocks.",
   "type": "module",

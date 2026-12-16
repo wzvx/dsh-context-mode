@@ -3,7 +3,7 @@
 <p align="center">
   <img alt="Node" src="https://img.shields.io/badge/node-%E2%89%A524.15-339933">
   <img alt="License" src="https://img.shields.io/badge/license-ELv2-blue">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.4.0-informational">
+<img alt="Version" src="https://img.shields.io/badge/version-0.5.0-informational">
 </p>
 
 ---
@@ -32,7 +32,7 @@ There is no dashboard to learn — the plugin works through five small artifacts
 | The panel (click the chip) | `净节省 696.6 KB`, then a two-path fork | The same raw output under the Host's own tail truncation (capped, the rest spilled to files) versus what the plugin injected (the rest indexed, one `ctx_search` away), plus one row per tool. When old sessions are included, a scope line and the current session's own calls/ratio appear above the rows. |
 | Instead of a long result | `Cut, 13,893 B: ctx_search(…, source:"s8")` | The result was indexed; ask for the parts you need, or page the whole source |
 | After a compaction | `<context_mode_state …>` block | What you were doing, changed files, open errors, recent decisions |
-| `ctx_stats` | A table plus `Net saved` / `Distribution` lines | Produced / returned / saved bytes for the current session and the project, by tool, and what was saved against the Host's per-result caps |
+| `ctx_stats` | A table plus `Net saved` / `Distribution` / `Retrieval` lines | Produced / returned / saved bytes for the current session and the project, by tool, and what was saved against the Host's per-result caps; the `Retrieval` block says how often replaced results were read back or re-produced, with a one-line health verdict |
 
 ## 3. Quick start
 
@@ -56,8 +56,8 @@ dsh plugin --profile <profile> add ./dsh-context-mode
 or, without git, from a release tarball:
 
 ```sh
-curl -L https://github.com/wzvx/dsh-context-mode/archive/refs/tags/v0.4.0.tar.gz | tar xz
-dsh plugin --profile <profile> add ./dsh-context-mode-0.4.0
+curl -L https://github.com/wzvx/dsh-context-mode/archive/refs/tags/v0.5.0.tar.gz | tar xz
+dsh plugin --profile <profile> add ./dsh-context-mode-0.5.0
 ```
 
 The bundle patch registers the plugin as `context-mode` automatically; no config file editing is needed.
@@ -114,6 +114,9 @@ Not yet — install from a local checkout for now (section 3.2). The plugin is s
 
 **How much does it actually save?**
 Ask for `ctx_stats`. In a real session on this project: 2.7 MB produced, 197 KB returned — about 93% compressed. The table also reports **net saved**: each call is clipped at the Host's per-result cap first, because a result above that cap was never going to enter the context in full.
+
+**What does the `Retrieval` block in `ctx_stats` mean?**
+It checks the other half of the design: the full text that was kept out stays reachable. `Retrieval:` counts `ctx_search` calls against replaced results, how many replaced sources were actually read back, and how many were re-produced while an unread copy was already indexed. `Retrieval health:` is `OK` by default; `high read-back` (above 0.5 searches per pointer) means replacement was too aggressive, and `bypassed` (10% or more re-produced) means the index was ignored. Low read-back is normal — for output that can be re-read from disk or re-run cheaply, the ~1 KB preview usually answers the question and the index is insurance; the number that would be a problem is re-produced content, not the reuse ratio.
 
 ## 7. License
 

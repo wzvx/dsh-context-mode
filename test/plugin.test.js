@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeHost } from './fake-host.js';
 import { resolveConfig } from '../lib/config.js';
+import { withStore } from '../lib/db.js';
+import { resolveProject } from '../lib/project.js';
 import { byteLen } from '../lib/util.js';
 
 function harness(config = {}) {
@@ -145,6 +147,43 @@ test('post-execute indexes a big result, replaces it, and the full text stays se
   }
 });
 
+test('re-producing unread indexed content is flagged and reading it back counts as reuse', async () => {
+  const h = harness();
+  try {
+    const body = `dup-marker\n${Array.from({ length: 2000 }, (_, i) => `row ${i} ${'z'.repeat(40)}`).join('\n')}`;
+    const replace = h.host.listener('tools/post-execute');
+    const run = (callId) => replace(
+      { name: 'fl_bash', arguments: { command: 'cat big.log' }, callId, agent: h.host.agent, signal: h.signal },
+      { isError: false, content: [{ type: 'text', text: body }], value: {} },
+      async () => ({ kind: 'accept' }),
+    );
+    const first = await run('dup-1');
+    assert.equal(first.kind, 'accept');
+    const second = await run('dup-2');
+    assert.equal(second.kind, 'accept');
+    const project = resolveProject(h.dir, h.dataDir);
+    const rows = () => withStore(project, (store) => store.raw.prepare('SELECT id, origin, access_count, duplicate_of FROM sources ORDER BY id').all());
+    let stored = await rows();
+    assert.equal(stored.length, 2);
+    assert.equal(stored[0].origin, 'replace');
+    assert.equal(Number(stored[0].access_count), 0);
+    assert.equal(stored[1].duplicate_of, stored[0].id, 'the second identical result points at the unread copy');
+    // Read the first source back: it is now accessed, so a later identical run copies the unread second one instead.
+    const handle = /source:"(s[0-9a-z]+)"/.exec(first.content[0].text)[1];
+    const search = h.host.tool('ctx_search');
+    await search.execute({ queries: [''], source: handle }, { ...h.exec, callId: 'call-read' });
+    stored = await rows();
+    assert.equal(Number(stored[0].access_count), 1, 'the ordered read is recorded');
+    await run('dup-3');
+    stored = await rows();
+    assert.equal(stored.length, 3);
+    assert.equal(stored[1].duplicate_of, stored[0].id);
+    assert.equal(stored[2].duplicate_of, stored[1].id, 'the newest unread copy is the duplicate candidate');
+    assert.equal(Number(stored[2].access_count), 0);
+  } finally {
+    h.cleanup();
+  }
+});
 test('a replaced call writes no second journal row from the result observer', async () => {
   const h = harness();
   try {

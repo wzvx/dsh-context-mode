@@ -154,6 +154,29 @@ test('searchRequest returns hits, a source card and an ordered read', async () =
   }
 });
 
+test('search hits and ordered reads mark the source accessed; a source card does not', async () => {
+  const { project, cleanup } = tempProject();
+  try {
+    await withStore(project, (store) => {
+      const a = add(store, { label: 'log', text: 'alpha cache miss marker\n' });
+      const context = { sessionId: 'sess-a', worktree: '/proj' };
+      const read = (id) => store.raw.prepare('SELECT access_count FROM sources WHERE id = ?').get(id);
+      searchRequest(store, cfg, { queries: [], source: sourceHandle(a.sourceId), scope: 'worktree' }, context);
+      assert.equal(Number(read(a.sourceId).access_count), 0, 'a source card returns no content');
+      searchRequest(store, cfg, { queries: ['cache miss'], scope: 'worktree' }, context);
+      assert.equal(Number(read(a.sourceId).access_count), 1, 'a hit marks the source');
+      searchRequest(store, cfg, { queries: [''], source: sourceHandle(a.sourceId), scope: 'worktree' }, context);
+      assert.equal(Number(read(a.sourceId).access_count), 2, 'an ordered read marks it again');
+      searchRequest(store, cfg, { queries: [''], source: sourceHandle(a.sourceId), scope: 'worktree', offset: 999999 }, context);
+      assert.equal(Number(read(a.sourceId).access_count), 2, 'an exhausted cursor is not a read');
+      searchRequest(store, cfg, { queries: ['nothingmatchesxyz'], scope: 'worktree' }, context);
+      assert.equal(Number(read(a.sourceId).access_count), 2, 'a miss marks nothing');
+    });
+  } finally {
+    cleanup();
+  }
+});
+
 test('ordered read pages a large source through the byte cursor', async () => {
   const { project, cleanup } = tempProject();
   try {

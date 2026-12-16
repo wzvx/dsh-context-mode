@@ -7,7 +7,7 @@ import { resolveConfig } from '../lib/config.js';
 import { withStore } from '../lib/db.js';
 import { resolveProject } from '../lib/project.js';
 import { appendEvent } from '../lib/journal.js';
-import { insertSource } from '../lib/store.js';
+import { insertSource, markSourcesAccessed } from '../lib/store.js';
 import { chunkText } from '../lib/chunk.js';
 import { renderStateBlock } from '../lib/state.js';
 import { buildResumeTool } from '../lib/tools/resume.js';
@@ -142,6 +142,31 @@ test('ctx_stats reports produced versus returned bytes', async () => {
   }
 });
 
+test('ctx_stats prints retrieval counts and a health verdict', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      appendEvent(store, {
+        sessionId: 'sess-state', worktree: h.project.worktree, agent: 'a', kind: 'index', tool: 'fl_bash',
+        key: 'log', ok: true, sandboxBytes: 100000, returnedBytes: 1000, turn: 1,
+      });
+      const inserted = insertSource(store, {
+        sessionId: 'sess-state', worktree: h.project.worktree, agent: 'a', kind: 'content',
+        label: 'log', chunks: chunkText('one line\n', 'text', 4096), units: [], origin: 'replace',
+      });
+      markSourcesAccessed(store, [inserted.sourceId]);
+      appendEvent(store, {
+        sessionId: 'sess-state', worktree: h.project.worktree, agent: 'a', kind: 'decision', tool: 'ctx_search',
+        key: 'log', ok: true, returnedBytes: 400, turn: 1,
+      });
+    });
+    const out = await h.stats.execute({}, h.exec);
+    assert.match(out.text, /Retrieval: 1 ctx_search call for 1 replaced result \(1 per pointer\); 1 of 1 replaced source read back; 0 re-produced while an unread indexed copy existed\./);
+    assert.match(out.text, /Retrieval health: high read-back \(1 search per pointer\)/);
+  } finally {
+    h.cleanup();
+  }
+});
 test('state block carries one savings footer that matches ctx_stats', async () => {
   const h = harness();
   try {

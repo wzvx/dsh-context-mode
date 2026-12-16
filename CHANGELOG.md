@@ -3,6 +3,29 @@
 All notable changes to `dsh-context-mode`. This package follows the version of
 its own contract, not upstream context-mode's.
 
+## 0.5.0 — 2026-12-16
+
+- Retrieval accounting. A `ctx_search` hit or ordered read now marks its source
+  (`sources.access_count`, refreshed `accessed_ts`), so the report can say what
+  was actually read back; the same refresh turns retention and cap eviction into
+  true LRU instead of insertion order. The replace hook hashes each source
+  (`chunksHash`) and links a new result to an existing unread identical source
+  (`duplicate_of`), which exposes content the model re-produced instead of
+  retrieving. Schema v3 adds `sources.origin`, `access_count`, `content_hash`
+  and `duplicate_of`; existing databases are migrated in place and their origin,
+  hash and duplicate links are backfilled. Read-back only counts retrievals
+  recorded after this version (historical sessions start at 0); re-produced is
+  backfilled from stored content.
+- The `Pointer use:` line is replaced by two retrieval lines in `ctx_stats`:
+  `Retrieval: N ctx_search calls for M replaced results (P per pointer); K of M
+  replaced sources read back; R re-produced while an unread indexed copy
+  existed.` and `Retrieval health: ...` (`OK`, `high read-back` above 0.5
+  searches per pointer, `bypassed` at ≥10% re-produced). `ctx_index` rows no
+  longer count as replaced results. The JSON `pointers` object keeps `searches`,
+  `replaced`, `perPointer` and gains `readBack`, `rederived`.
+- Tests: v2→v3 migration/backfill, access marking on hits and ordered reads,
+  duplicate detection in the replace hook, and the retrieval health verdicts
+  (122 cases); README and `docs/DEVELOPMENT.md` describe the new indicators.
 ## 0.4.0 — 2026-12-16
 
 - The header chip now follows the conversation across DSH continuations and
