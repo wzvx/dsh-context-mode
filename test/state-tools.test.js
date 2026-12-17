@@ -142,6 +142,26 @@ test('ctx_stats reports produced versus returned bytes', async () => {
   }
 });
 
+test('ctx_stats uses the live DSH shell setting for its net-saved estimate', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      appendEvent(store, {
+        sessionId: 'sess-state', worktree: h.project.worktree, agent: 'a', kind: 'cmd', tool: 'pwsh',
+        sandboxBytes: 500000, returnedBytes: 1000,
+      });
+    });
+    h.ctx.get = (name) => (name === 'settings'
+      ? { describe: () => [{ ns: 'pwsh-sandbox', value: { maxOutputBytes: 1000 } }] }
+      : undefined);
+    const out = await h.stats.execute({}, h.exec);
+    assert.ok(out.text.includes('host caps: pwsh 1000 B/stream (DSH setting)'), out.text);
+    assert.ok(out.text.includes('Net saved this session: 65.0 KB — raw 66.0 KB → 1000 B visible'), out.text);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('ctx_stats prints retrieval counts and a health verdict', async () => {
   const h = harness();
   try {

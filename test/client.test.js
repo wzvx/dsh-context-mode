@@ -122,6 +122,14 @@ test('the client registers a header chip whose click opens the call list', async
         { tool: 'fl_bash', bytes: 97_800, returned: 59_600, share: 61.5 },
         { tool: 'grep', bytes: 58_700, returned: 5_700, share: 36.9 },
       ],
+      caps: {
+        tools: { pwsh: 193536, powershell: 193536, bash: 193536, fl_bash: 125536 },
+        shells: [
+          { tool: 'pwsh', perStreamBytes: 64000, source: 'settings' },
+          { tool: 'fl_bash', perStreamBytes: 30000, source: 'plugin-settings' },
+        ],
+        terminalBytes: 262144, readBytes: 51200, webChars: 200000, searchBytes: 65536,
+      },
     },
     true,
   ];
@@ -145,7 +153,7 @@ test('the client registers a header chip whose click opens the call list', async
   const tree = panel[0].props.children[1];
   assert.equal(tree.props.className, 'ctxm-tree');
   const treeRoot = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-tree-root');
-  assert.equal(treeRoot[0].props.children[0], '工具原始输出 400.0 KB · 192 次调用');
+  assert.equal(treeRoot[0].props.children[0], '工具返回给插件的输出 400.0 KB · 192 次调用');
   const branchLabels = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch-label')
     .map((node) => node.props.children[0].props.children[0]);
   assert.deepEqual(branchLabels, ['DeepSeek Harness 原生路径', 'context-mode 路径']);
@@ -160,7 +168,7 @@ test('the client registers a header chip whose click opens the call list', async
   assert.equal(branchNodes.length, 2);
   for (const branch of branchNodes) assert.equal(branch.props.children.length, 2, 'label row + detail row');
   const capLine = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-note');
-  assert.equal(capLine[0].props.children[0], 'DSH 单次输出上限：terminal 256 KiB / read 50 KiB / web 200 K 字符');
+  assert.equal(capLine[0].props.children[0], '净节省估算上限:DSH默认终端(pwsh/bash)每流64KB; fl_bash默认每流30KB;持久终端256 KB - read 50KB - web 200 K字符');
   // No arithmetic line: net saved is Σ per-call clamp, so it need not equal capped − returned
   // and side by side it reads as a miscalculation. capNote is the last line of the tree.
   const collectText = (node) => {
@@ -175,7 +183,7 @@ test('the client registers a header chip whose click opens the call list', async
   assert.equal(rows.length, 2, 'the panel lists one row per recent call');
   assert.equal(rows[0].props.children[0].props.children[0], 'fl_bash');
   assert.equal(rows[0].props.children[1].props.children[0], '95.5 KB → 58.2 KB');
-  assert.equal(rows[0].props.children[1].props.title, '产出 → 进上下文（产出为宿主裁剪前的真实字节）');
+  assert.equal(rows[0].props.children[1].props.title, '产出 → 进上下文（产出是工具返回给插件的字节；pwsh/bash 已含 DSH 每流截断，fl_bash 已含 fl-bash 每流截断）');
   assert.equal(rows[0].props.children[2].props.className, 'ctxm-pct');
   assert.equal(rows[0].props.children[2].props.children[0], '39%');
   assert.equal(rows[0].props.children[3].props.className, 'ctxm-share');
@@ -230,7 +238,7 @@ test('the client registers a header chip whose click opens the call list', async
 
   const chips = findNodes(openTree, (node) => node.type === 'button');
   assert.equal(chips[0].props['aria-expanded'], 'true');
-  assert.equal(chips[0].props.title, '净节省 156.3 KB · 工具原始输出 400.0 KB · DSH 上限后 293.0 KB → 进上下文 141.6 KB · 192 次调用');
+  assert.equal(chips[0].props.title, '净节省 156.3 KB · 工具输出 400.0 KB · 估算上限后 293.0 KB → 进上下文 141.6 KB · 192 次调用');
 
   delete globalThis.window;
   delete globalThis.document;
@@ -274,6 +282,14 @@ test('the chip follows the Host language and ships no hard-coded Chinese', async
       reducedCalls: 87,
       over1MB: 0,
       byTool: [{ tool: 'fl_bash', bytes: 137_216, returned: 97_996, share: 15.2 }],
+      caps: {
+        tools: { pwsh: 193536, powershell: 193536, bash: 193536, fl_bash: 125536 },
+        shells: [
+          { tool: 'pwsh', perStreamBytes: 64000, source: 'settings' },
+          { tool: 'fl_bash', perStreamBytes: 30000, source: 'plugin-settings' },
+        ],
+        terminalBytes: 262144, readBytes: 51200, webChars: 200000, searchBytes: 65536,
+      },
     },
     true,
   ];
@@ -296,7 +312,7 @@ test('the chip follows the Host language and ships no hard-coded Chinese', async
   const tree = wrapper.type(wrapper.props);
   const enChip = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-chip');
   assert.equal(enChip[0].props.children[0], 'ctx 58.7%');
-  assert.equal(enChip[0].props.title, 'net saved 234.4 KB · raw tool output 1.1 MB · after the DSH cap 880.9 KB → in context 363.7 KB · 297 calls');
+  assert.equal(enChip[0].props.title, 'net saved 234.4 KB · tool output 1.1 MB · after the estimate cap 880.9 KB → in context 363.7 KB · 297 calls');
   const panel = findNodes(tree, (node) => node.props !== undefined && node.props.className === 'ctxm-panel');
   assert.equal(panel.length, 1);
   const head = panel[0].props.children[0];
@@ -306,7 +322,7 @@ test('the chip follows the Host language and ships no hard-coded Chinese', async
   const panelTree = panel[0].props.children[1];
   assert.equal(panelTree.props.className, 'ctxm-tree');
   const enRoot = findNodes(panelTree, (node) => node.props !== undefined && node.props.className === 'ctxm-tree-root');
-  assert.equal(enRoot[0].props.children[0], 'raw tool output 1.1 MB · 297 calls');
+  assert.equal(enRoot[0].props.children[0], 'tool output seen by the plugin 1.1 MB · 297 calls');
   const enLabels = findNodes(panelTree, (node) => node.props !== undefined && node.props.className === 'ctxm-branch-label')
     .map((node) => node.props.children[0].props.children[0]);
   assert.deepEqual(enLabels, ['DeepSeek Harness native path', 'context-mode path']);
@@ -314,6 +330,8 @@ test('the chip follows the Host language and ships no hard-coded Chinese', async
     .map((node) => node.props.children[0]);
   assert.equal(enBodies[0], 'tail truncated past the cap, in context 880.9 KB; the other 291.0 KB written to spill files');
   assert.equal(enBodies[1], 'distilled key points, in context 363.7 KB; the other 808.2 KB indexed and searchable');
+  const enCapLine = findNodes(panelTree, (node) => node.props !== undefined && node.props.className === 'ctxm-note');
+  assert.equal(enCapLine[0].props.children[0], 'net-saved estimate cap (not a plugin truncation): pwsh 64,000 B/stream (follows the DSH terminal setting) · fl_bash 30,000 B/stream (fl-bash plugin setting) · persistent terminal 256 KiB · read 50 KiB · web 200 K chars');
   const enBranchNodes = findNodes(panelTree, (node) => node.props !== undefined
     && (node.props.className === 'ctxm-branch ctxm-branch-native' || node.props.className === 'ctxm-branch ctxm-branch-plugin'));
   assert.equal(enBranchNodes.length, 2);

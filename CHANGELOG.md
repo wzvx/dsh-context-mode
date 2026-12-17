@@ -3,6 +3,30 @@
 All notable changes to `dsh-context-mode`. This package follows the version of
 its own contract, not upstream context-mode's.
 
+## 0.5.1 — 2026-12-17
+
+- Net saved and the chip now follow DSH's live **终端** settings for built-in
+  shells (`pwsh-sandbox` / `bash-sandbox`, `maxOutputBytes`, per stream). The
+  default estimate for `pwsh` / `bash` is 64,000 B per stream, not the 256 KiB
+  persistent-terminal default; explicit `injectionCapBytes` / `injectionCaps`
+  still win. The chip explains the live cap and no longer calls shell
+  `produced` bytes "pre-clipping raw output".
+- `fl_bash` now follows its own dsh-flash-presets `fl-bash` setting
+  (`maxOutputBytes`, default 30,000 B per stream), independently of the DSH
+  终端 / `pwsh-sandbox` / `bash-sandbox` settings. The chip and `ctx_stats`
+  label it as `fl-bash 插件设置` / `fl-bash 插件默认` (`fl-bash plugin
+  setting` / `default`). The estimate cap for self-truncated shells
+  (`pwsh` / `powershell` / `bash` / `fl_bash`) adds 64 KiB of result-format
+  headroom on top of twice the per-stream cap, so rendered truncation notices
+  and status markers are not clipped at the boundary; this also removes the
+  256 KiB undercount when fl-bash's limit is raised. Other third-party shell
+  plugins are not auto-detected: their actual produced/returned bytes remain
+  accurate, and `injectionCaps` can supply a real per-result limit.
+- The Chinese chip footnote now states the default estimate caps in one short
+  line: `净节省估算上限:DSH默认终端(pwsh/bash)每流64KB; fl_bash默认每流30KB;持久终端256 KB - read 50KB - web 200 K字符`.
+  The English footnote keeps its live-cap wording; `ctx_stats` still reports
+  live values in both languages.
+
 ## 0.5.0 — 2026-12-16
 
 - Retrieval accounting. A `ctx_search` hit or ordered read now marks its source

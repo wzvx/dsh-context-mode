@@ -67,9 +67,9 @@ function harness() {
     project,
     log,
     seed: (fn) => withStore(project, fn),
-    route(connection, sessionData) {
+    route(connection, sessionData, services = {}) {
       const ctx = {
-        get: (name) => (name === 'connection' ? connection : name === 'sessionData' ? sessionData : undefined),
+        get: (name) => (name === 'connection' ? connection : name === 'sessionData' ? sessionData : services[name]),
       };
       return buildStatsRoute({ ctx, cfg, log });
     },
@@ -98,7 +98,79 @@ test('the stats route returns the report for a known session', async () => {
     assert.equal(body.ok, true);
     assert.equal(body.calls, 1);
     assert.equal(body.saved, 99900);
+    assert.equal(body.caps.tools.pwsh, 193536);
+    assert.equal(body.caps.tools.fl_bash, 125536, 'the fl-bash default is present even without a descriptor');
+    assert.deepEqual(body.caps.shells, [
+      { tool: 'pwsh', perStreamBytes: 64000, source: 'default' },
+      { tool: 'bash', perStreamBytes: 64000, source: 'default' },
+    ]);
     assert.match(body.text.split('\n')[0], /^ctx_stats: 99\.9% kept out all-time, 99\.9% this session\.$/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('the stats route reports live shell caps and applies them to the net-saved estimate', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      appendEvent(store, {
+        sessionId: 'sess-caps', worktree: h.project.worktree, agent: 'a', kind: 'index', tool: 'pwsh',
+        key: 'build', ok: true, sandboxBytes: 500000, returnedBytes: 1000, turn: 1,
+      });
+    });
+    const settings = { describe: () => [{ ns: 'pwsh-sandbox', value: { maxOutputBytes: 1000 } }] };
+    const res = fakeRes();
+    await h.route(undefined, undefined, { settings }).handler(
+      { method: 'GET', url: '/api/dsh-context-mode/stats?session=sess-caps' },
+      res,
+    );
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.equal(body.ok, true);
+    assert.deepEqual(body.caps.tools, { pwsh: 67536, powershell: 67536, bash: 193536, fl_bash: 125536 });
+    assert.deepEqual(body.caps.shells, [{ tool: 'pwsh', perStreamBytes: 1000, source: 'settings' }]);
+    assert.equal(body.caps.terminalBytes, 262144);
+    assert.equal(body.effectiveSaved, 66536, 'min(500000, 2 * 1000 + formatting headroom) - 1000 returned');
+    assert.equal(body.cappedProduced, 67536);
+    assert.match(body.text, /host caps: pwsh 1000 B\/stream \(DSH setting\)/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('the stats route reports the fl-bash plugin cap independently of the DSH terminal setting', async () => {
+  const h = harness();
+  try {
+    await h.seed((store) => {
+      appendEvent(store, {
+        sessionId: 'sess-fl', worktree: h.project.worktree, agent: 'a', kind: 'index', tool: 'fl_bash',
+        key: 'big-log', ok: true, sandboxBytes: 600000, returnedBytes: 1000, turn: 1,
+      });
+    });
+    const settings = {
+      describe: () => [
+        { ns: 'pwsh-sandbox', value: { maxOutputBytes: 64000 } },
+        { ns: 'fl-bash', value: { maxOutputBytes: 300000 } },
+      ],
+    };
+    const res = fakeRes();
+    await h.route(undefined, undefined, { settings }).handler(
+      { method: 'GET', url: '/api/dsh-context-mode/stats?session=sess-fl' },
+      res,
+    );
+    assert.equal(res.statusCode, 200);
+    const body = JSON.parse(res.body);
+    assert.equal(body.ok, true);
+    assert.equal(body.caps.tools.pwsh, 193536);
+    assert.equal(body.caps.tools.fl_bash, 665536, 'two 300,000-byte streams plus formatting headroom');
+    assert.deepEqual(body.caps.shells, [
+      { tool: 'pwsh', perStreamBytes: 64000, source: 'settings' },
+      { tool: 'fl_bash', perStreamBytes: 300000, source: 'plugin-settings' },
+    ]);
+    assert.equal(body.effectiveSaved, 599000, 'fl_bash is not clipped at the old 256 KiB terminal cap');
+    assert.equal(body.cappedProduced, 600000);
+    assert.match(body.text, /host caps: pwsh 64000 B\/stream \(DSH setting\) \/ fl_bash 300000 B\/stream \(fl-bash plugin setting\)/);
   } finally {
     h.cleanup();
   }

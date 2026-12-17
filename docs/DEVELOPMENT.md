@@ -2,17 +2,17 @@
 
 > Project memory for the next development session. Update it when you ship or when you switch
 > topics; start every new session by reading this file, then `CHANGELOG.md` and `git log --oneline -10`.
-> Last updated: 2026-12-16 (0.5.0 release: retrieval read-back / re-produced accounting and schema v3). Written in English on purpose: it is read by agents first.
+> Last updated: 2026-12-17 (0.5.1 release: live DSH / fl-bash shell caps, formatting headroom, and chip copy). Written in English on purpose: it is read by agents first.
 
 ## 1. Status
 
 | Item | Value |
 |---|---|
 | Repo path | `C:\\Users\\Administrator\\Documents\\dsh-context-mode\\dsh-context-mode` |
-| Version | `0.5.0` (`package.json`) |
+| Version | `0.5.1` (`package.json`) |
 | Git / remote | `main` → `origin` `https://github.com/wzvx/dsh-context-mode.git`; releases are GitHub tags/releases |
 | npm | `"private": true`, not published: the public npm name belongs to an unrelated project; releases are GitHub tags + source tarballs |
-| Tests | `node --test` → **122 passed / 0 failed** across 19 files |
+| Tests | `node --test` → **137 passed / 0 failed** across 21 files |
 | Runtime | Node **≥24.15** (`node:sqlite` with FTS5, trigram and fts5vocab) |
 | Runtime dependencies | none |
 | License | Elastic License 2.0 (derivative work, see `NOTICE`) |
@@ -153,8 +153,8 @@ The order matters: **measure, then decide**. B and C exist only for `ctx_batch`,
 
 ## 7. Opening checklist for a new session
 
-1. Read this file, then the top `CHANGELOG.md` entries (currently 0.5.0 and 0.4.0).
-2. Run `node --test` and confirm 122 passed; a different number means local edits are pending.
+1. Read this file, then the top `CHANGELOG.md` entries (currently 0.5.1 and 0.5.0).
+2. Run `node --test` and confirm 137 passed; a different number means local edits are pending.
 3. Check the version in `package.json` and whether the plugin is installed in the profile (a reload may be needed).
 4. Decide which area the task belongs to — hooks (policy/replace/journal/compact), storage (db/store/journal), retrieval (fts/search/select/state), tools, client/UI, or docs — and read the matching module before editing.
 5. Read the relevant bullets in section 5 first; run the full suite after the change and update sections 1 and 6.

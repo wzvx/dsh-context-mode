@@ -29,12 +29,18 @@ window.__ModuleLoader__.load({
       noRows: '还没有可显示的调用',
       netSaved: '净节省',
       compression: '压缩比',
-      raw: '工具原始输出',
-      cappedAt: 'DSH 上限后',
+      raw: '工具输出',
+      cappedAt: '估算上限后',
       inContext: '进上下文',
-      rowNote: '产出 → 进上下文（产出为宿主裁剪前的真实字节）',
-      capNote: 'DSH 单次输出上限：terminal 256 KiB / read 50 KiB / web 200 K 字符',
-      treeRoot: '工具原始输出',
+      rowNote: '产出 → 进上下文（产出是工具返回给插件的字节；pwsh/bash 已含 DSH 每流截断，fl_bash 已含 fl-bash 每流截断）',
+      capNote: '净节省估算上限:DSH默认终端(pwsh/bash)每流64KB; fl_bash默认每流30KB;持久终端256 KB - read 50KB - web 200 K字符',
+      capNoteLive: '净节省估算上限:DSH默认终端(pwsh/bash)每流64KB; fl_bash默认每流30KB;持久终端256 KB - read 50KB - web 200 K字符',
+      capShell: '{tool} {bytes} B/流（{source}）',
+      capSourceSettings: '跟随 DSH 终端设置',
+      capSourceDefault: 'DSH 默认',
+      capSourcePluginSettings: 'fl-bash 插件设置',
+      capSourcePluginDefault: 'fl-bash 插件默认',
+      treeRoot: '工具返回给插件的输出',
       nativePath: 'DeepSeek Harness 原生路径',
       pluginPath: 'context-mode 路径',
       nativeTail: '尾部超限截断，进上下文 {in}，其余 {rest} 写 spill 文件',
@@ -71,12 +77,18 @@ window.__ModuleLoader__.load({
       noRows: 'No calls to show yet',
       netSaved: 'Net saved',
       compression: 'compression',
-      raw: 'raw tool output',
-      cappedAt: 'after the DSH cap',
+      raw: 'tool output',
+      cappedAt: 'after the estimate cap',
       inContext: 'in context',
-      rowNote: 'produced → in context (produced is the raw byte count before host clipping)',
-      capNote: 'DSH per-result cap: terminal 256 KiB / read 50 KiB / web 200K chars',
-      treeRoot: 'raw tool output',
+      rowNote: 'produced → in context (produced is what the tool returned to the plugin; pwsh/bash already include DSH per-stream truncation and fl_bash includes fl-bash per-stream truncation)',
+      capNote: 'net-saved estimate cap (not a plugin truncation): the DSH terminal setting only governs pwsh/bash (64,000 B per stream default); fl_bash defaults to 30,000 B per stream (fl-bash plugin) · persistent terminal 256 KiB · read 50 KiB · web 200K chars',
+      capNoteLive: 'net-saved estimate cap (not a plugin truncation): {shells} · persistent terminal {terminal} · read {read} · web {web} chars',
+      capShell: '{tool} {bytes} B/stream ({source})',
+      capSourceSettings: 'follows the DSH terminal setting',
+      capSourceDefault: 'DSH default',
+      capSourcePluginSettings: 'fl-bash plugin setting',
+      capSourcePluginDefault: 'fl-bash plugin default',
+      treeRoot: 'tool output seen by the plugin',
       nativePath: 'DeepSeek Harness native path',
       pluginPath: 'context-mode path',
       nativeTail: 'tail truncated past the cap, in context {in}; the other {rest} written to spill files',
@@ -198,6 +210,43 @@ window.__ModuleLoader__.load({
       return String(template).replace(/\{(\w+)\}/g, (whole, key) => (values[key] === undefined ? whole : String(values[key])));
     }
 
+    function capSizeBytes(value) {
+      const n = Number(value) || 0;
+      return n >= 1024 && n % 1024 === 0 ? (n / 1024) + ' KiB' : n + ' B';
+    }
+
+    function capSizeChars(value) {
+      const n = Number(value) || 0;
+      return n >= 1000 && n % 1000 === 0 ? (n / 1000) + ' K' : String(n);
+    }
+
+    /** Live estimate caps from the payload; fall back to the static line if absent. */
+    function capNoteFor(caps, t) {
+      const shells = caps && Array.isArray(caps.shells) ? caps.shells : null;
+      const terminal = caps ? Number(caps.terminalBytes) : 0;
+      const read = caps ? Number(caps.readBytes) : 0;
+      const web = caps ? Number(caps.webChars) : 0;
+      if (!shells || shells.length === 0 || !(terminal > 0 && read > 0 && web > 0)) return t('capNote');
+      if (!shells.every((shell) => shell && typeof shell.tool === 'string' && Number(shell.perStreamBytes) > 0)) return t('capNote');
+      const sourceLabel = (source) => {
+        if (source === 'settings') return t('capSourceSettings');
+        if (source === 'plugin-settings') return t('capSourcePluginSettings');
+        if (source === 'plugin-default') return t('capSourcePluginDefault');
+        return t('capSourceDefault');
+      };
+      const shellText = shells.map((shell) => fill(t('capShell'), {
+        tool: shell.tool,
+        bytes: Number(shell.perStreamBytes).toLocaleString('en-US'),
+        source: sourceLabel(shell.source),
+      })).join(' · ');
+      return fill(t('capNoteLive'), {
+        shells: shellText,
+        terminal: capSizeBytes(terminal),
+        read: capSizeBytes(read),
+        web: capSizeChars(web),
+      });
+    }
+
     /** The slot hands us a session id, but its exact shape varies by peer version. */
     function resolveSessionId(props) {
       const seen = [props && props.sessionId, props && props.id, props && props.session && props.session.id];
@@ -253,6 +302,7 @@ window.__ModuleLoader__.load({
               reducedCalls: Number(data.reducedCalls) || 0,
               over1MB: Number(data.over1MB) || 0,
               byTool: Array.isArray(data.byTool) ? data.byTool : [],
+              caps: data.caps && typeof data.caps === 'object' ? data.caps : null,
               oldSessions: Number(data.oldSessions) || 0,
               sessionCount: Number(data.sessionCount) || 0,
               current: data.current && typeof data.current === 'object' ? {
@@ -382,7 +432,7 @@ window.__ModuleLoader__.load({
                   in: formatBytes(returnedBytes),
                   rest: formatBytes(produced - returnedBytes),
                 })))),
-            h('div', { className: 'ctxm-note' }, t('capNote')))
+            h('div', { className: 'ctxm-note' }, capNoteFor(summary.caps, t)))
           : h('div', { className: 'ctxm-tree ctxm-tree-empty' },
             h('div', { className: 'ctxm-tree-line' }, t('noBranch')));
         const head = ok && !emptyOutput

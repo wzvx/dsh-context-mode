@@ -7,7 +7,7 @@ import { resolveConfig } from '../lib/config.js';
 import { withStore } from '../lib/db.js';
 import { appendEvent } from '../lib/journal.js';
 import { resolveProject } from '../lib/project.js';
-import { NO_DATA, buildStats, byToolForScope, byToolForSession } from '../lib/report.js';
+import { NO_DATA, buildStats, byToolForScope, byToolForSession, capsNote } from '../lib/report.js';
 import { insertSource, markSourcesAccessed } from '../lib/store.js';
 import { chunkText } from '../lib/chunk.js';
 import { buildStatsTool } from '../lib/tools/stats.js';
@@ -269,4 +269,23 @@ test('buildStats can aggregate a conversation scope without changing the report'
   } finally {
     h.cleanup();
   }
+});
+
+test('capsNote labels DSH and fl-bash plugin sources differently', () => {
+  const dsh = capsNote({
+    shells: [
+      { tool: 'pwsh', perStreamBytes: 64000, source: 'settings' },
+      { tool: 'bash', perStreamBytes: 64000, source: 'default' },
+    ],
+    terminalBytes: 262144, readBytes: 51200, webChars: 200000,
+  });
+  assert.equal(dsh, 'host caps: pwsh 64000 B/stream (DSH setting) / bash 64000 B/stream (DSH default); persistent terminal 256 KiB / read 50 KiB / web 200 K chars');
+  const plugins = capsNote({
+    shells: [
+      { tool: 'fl_bash', perStreamBytes: 30000, source: 'plugin-default' },
+      { tool: 'fl_bash', perStreamBytes: 50000, source: 'plugin-settings' },
+    ],
+    terminalBytes: 262144, readBytes: 51200, webChars: 200000,
+  });
+  assert.equal(plugins, 'host caps: fl_bash 30000 B/stream (fl-bash plugin default) / fl_bash 50000 B/stream (fl-bash plugin setting); persistent terminal 256 KiB / read 50 KiB / web 200 K chars');
 });

@@ -16,8 +16,18 @@ const call = (tool, produced, returned, extra = {}) => ({ tool, produced, return
 
 test('capsFor maps each tool family to the Host per-result cap', () => {
   // dsh-tool-terminal DEFAULT_MAX_RESULT_BYTES = 256 KiB.
-  for (const tool of ['bash', 'pwsh', 'fl_bash', 'ctx_execute']) {
+  for (const tool of ['ctx_execute', 'terminal', 'shell']) {
     assert.equal(capsFor(tool), 262144, tool);
+    assert.equal(toolFamily(tool), 'terminal', tool);
+  }
+  // fl_bash has its own dsh-flash-presets default: 30,000 B per stream,
+  // doubled for both streams plus the final-result formatting headroom.
+  assert.equal(capsFor('fl_bash'), 125536);
+  assert.equal(toolFamily('fl_bash'), 'terminal');
+  // DSH shell settings cap each stream at 64,000 B; a journal row combines both
+  // streams and rendered status/truncation markers, hence the 64 KiB headroom.
+  for (const tool of ['bash', 'pwsh', 'powershell']) {
+    assert.equal(capsFor(tool), 193536, tool);
     assert.equal(toolFamily(tool), 'terminal', tool);
   }
   // dsh-tool-fs READ_MAX_BYTES = 50 KiB.
@@ -41,8 +51,8 @@ test('capsFor maps each tool family to the Host per-result cap', () => {
 
 test('capsFor honours injectionCapBytes and injectionCaps overrides', () => {
   assert.equal(capsFor('bash', { injectionCapBytes: 1024 }), 1024);
-  assert.equal(capsFor('bash', { injectionCapBytes: null }), 262144, 'null means per-tool defaults');
-  assert.equal(capsFor('bash', { injectionCapBytes: -5 }), 262144, 'invalid overrides are ignored');
+  assert.equal(capsFor('bash', { injectionCapBytes: null }), 193536, 'null means per-tool defaults');
+  assert.equal(capsFor('bash', { injectionCapBytes: -5 }), 193536, 'invalid overrides are ignored');
   assert.equal(capsFor('bash', { injectionCaps: { terminal: 8192 } }), 8192, 'family override');
   assert.equal(capsFor('read', { injectionCaps: { read: 65536 } }), 65536, 'exact tool override');
   assert.equal(
@@ -57,6 +67,20 @@ test('capsFor honours injectionCapBytes and injectionCaps overrides', () => {
     injectionCapBytes: 2000,
     injectionCaps: { read: 4000 },
   });
+});
+
+test('hostCaps override shell defaults but never outrank explicit injection caps', () => {
+  const hostCaps = { tools: { pwsh: 9000, bash: 8000 } };
+  assert.equal(capsFor('pwsh', { hostCaps }), 9000);
+  assert.equal(capsFor('powershell', { hostCaps }), 193536, 'an alias missing from the live map uses the default');
+  assert.equal(capsFor('bash', { hostCaps }), 8000);
+  assert.equal(capsFor('fl_bash', { hostCaps }), 125536, 'fl_bash without a live entry uses its own shell default');
+  assert.equal(capsFor('read', { hostCaps }), 51200);
+  assert.equal(capsFor('pwsh', { hostCaps, injectionCapBytes: 1000 }), 1000, 'global override wins');
+  assert.equal(capsFor('pwsh', { hostCaps, injectionCaps: { terminal: 7000 } }), 7000, 'family override wins');
+  assert.equal(capsFor('pwsh', { hostCaps, injectionCaps: { pwsh: 6000 } }), 6000, 'exact override wins');
+  assert.equal(capsFor('pwsh', { hostCaps: { pwsh: 3000 } }), 3000, 'a plain per-tool map is accepted');
+  assert.equal(capsFor('pwsh', { hostCaps: { tools: { pwsh: 0 } } }), 193536, 'invalid live values are ignored');
 });
 
 test('effectiveSaved clips every call at its cap and sums the rest', () => {
@@ -81,6 +105,20 @@ test('effectiveSaved clips every call at its cap and sums the rest', () => {
   assert.ok(withMore.effectiveSaved > net.effectiveSaved);
   const withZero = effectiveSaved([...rows, call('bash', 1_000, 1_000)]);
   assert.equal(withZero.effectiveSaved, net.effectiveSaved);
+});
+
+test('effectiveSaved uses the live fl_bash cap without clipping at 256 KiB', () => {
+  assert.equal(effectiveSaved([call('fl_bash', 60_000, 1_000)]).effectiveSaved, 59_000);
+  assert.equal(
+    effectiveSaved([call('fl_bash', 60_050, 1_000)]).effectiveSaved,
+    59_050,
+    'format markers above twice the per-stream value do not clip the estimate',
+  );
+  const raised = { tools: { fl_bash: 300_000 * 2 + 65_536 } };
+  const net = effectiveSaved([call('fl_bash', 600_000, 1_000)], { hostCaps: raised });
+  assert.equal(net.effectiveSaved, 599_000, 'fl_bash is not clipped at the old 256 KiB terminal cap');
+  assert.equal(net.cappedProduced, 600_000);
+  assert.equal(capsFor('ctx_execute'), 262144, 'persistent-terminal/plugin estimate fallback is unchanged');
 });
 
 test('effectiveSaved respects a global cap override', () => {
